@@ -982,7 +982,61 @@ local Runtime = {
     selectedConfigId = nil,
     configAutoToggle = false,
     configsLoadedHooksPending = false,
+    cachedMenuPage = nil,
+    cachedMenuItems = nil,
+    activeFixedBinds = {},
+    activeCustomBinds = {},
+    screenW = 1920,
+    screenH = 1080,
+    screenLastCheckMs = 0,
+    vehModelCache = {},
+    vehModelCacheCount = 0,
+    fpsPageLastRefreshMs = 0,
+    lastHudScanMs = 0,
+    hudAllIdle = false,
+    actionBusy = false,
+    wasGodmode = false,
+    wasFlightActive = false,
+    wasVehGod = false,
+    wasOneShot = false,
+    wasAntiExplosion = false,
 }
+
+local ESP_BONE_PAIRS = {
+    {31086, 39317}, {39317, 24818}, {24818, 11816},
+    {24818, 45509}, {45509, 61163}, {61163, 18905},
+    {24818, 40269}, {40269, 28252}, {28252, 57005},
+    {11816, 58271}, {58271, 63931}, {63931, 14201},
+    {11816, 51826}, {51826, 36864}, {36864, 52301},
+}
+
+local function RebuildActiveBindCache()
+    local fixed, custom = {}, {}
+    for bKey, code in pairs(State.binds) do
+        if code and code >= 0 then
+            fixed[#fixed + 1] = { key = bKey, code = code }
+        end
+    end
+    for _, cb in pairs(State.customBinds) do
+        if cb and cb.code and cb.code >= 0 then
+            custom[#custom + 1] = cb
+        end
+    end
+    Runtime.activeFixedBinds = fixed
+    Runtime.activeCustomBinds = custom
+end
+
+local function GetCachedVehModelName(v)
+    local hash = GetEntityModel(v)
+    local cached = Runtime.vehModelCache[hash]
+    if cached then return cached end
+    local name = GetDisplayNameFromVehicleModel(hash) or "VEHICLE"
+    if Runtime.vehModelCacheCount < 256 then
+        Runtime.vehModelCache[hash] = name
+        Runtime.vehModelCacheCount = Runtime.vehModelCacheCount + 1
+    end
+    return name
+end
 
 local function SyncGrandPositionAc()
     if not State.grandAcBypass then return end
@@ -1026,7 +1080,7 @@ local function GetRadarVehicles(forceRefresh)
                 local dist = #(myC - vc)
                 local isFree = IsVehicleSeatFree(v, -1)
                 if dist <= State.radarRange and (not State.radarFreeOnly or isFree) then
-                    local rawName = GetDisplayNameFromVehicleModel(model) or "VEH"
+                    local rawName = GetCachedVehModelName(v)
                     local vName = (rawName ~= "" and rawName ~= "CARNOTFOUND") and rawName or "VEHICLE"
                     local plate = ""
                     if type(GetVehicleNumberPlateText) == "function" then
@@ -2047,6 +2101,7 @@ function ConfigMgr.ApplySnapshotData(data)
         end
     end
     Runtime.configsLoadedHooksPending = true
+    RebuildActiveBindCache()
 end
 
 function ConfigMgr.SaveSlot(id, cfgName)
@@ -2288,6 +2343,7 @@ function ConfigMgr.ResetAll()
         pcall(ApplyLoadedConfigEffects)
     end
     SaveConfig(true)
+    RebuildActiveBindCache()
     Notify("Reset all features & defaults.")
 end
 
@@ -2314,6 +2370,7 @@ SaveConfig = function(silent)
     if not silent then
         Notify("Global quick config & binds saved.")
     end
+    RebuildActiveBindCache()
 end
 
 local function LoadConfig()
@@ -2388,6 +2445,7 @@ local function LoadConfig()
             SetResourceKvp(ConfigMgr.AUTOLOAD_KEY, "")
         end
     end
+    RebuildActiveBindCache()
 end
 
 pcall(LoadConfig)
@@ -2820,7 +2878,10 @@ ApplyLoadedConfigEffects = function()
     ApplyGrandBypass(State.grandAcBypass == true)
 end
 
-local function TickPerformance(ped)
+local function TickPerformance(ped, nowMs)
+    if not (State.fpsBoostLod or State.fpsNoDecals or State.fpsReduceTraffic or State.fpsNoWeatherFx or State.fpsNoShadows or State.fpsAutoClearFx or Runtime.fpsShadowsOff) then
+        return
+    end
     if State.fpsBoostLod then
         pcall(OverrideLodscaleThisFrame, State.fpsLodScale or 0.45)
     end
@@ -2841,7 +2902,7 @@ local function TickPerformance(ped)
         pcall(SetWindSpeed, 0.0)
     end
 
-    local now = GetGameTimer()
+    local now = nowMs or GetGameTimer()
     if (now - (Runtime.fpsLastShadowMs or 0)) >= 1500 then
         Runtime.fpsLastShadowMs = now
         if State.fpsNoShadows then
@@ -4319,6 +4380,7 @@ GetItemsForPage = function(page)
                             cb.code = nextCode
                         end
                         SetResourceKvp("asci_custom_binds", json.encode(State.customBinds))
+                        RebuildActiveBindCache()
                     end,
                 })
             end
@@ -4482,6 +4544,15 @@ SendMenuState = function()
         })
     end
 
+    Runtime.cachedMenuPage = Menu.page
+    Runtime.cachedMenuItems = items
+    if Menu.page == "players" and Menu.open then
+        local curIt = items[Menu.cursor]
+        Runtime.hoveredPlayerPid = (curIt and curIt.playerPid) or nil
+    elseif Menu.page ~= "players" or not Menu.open then
+        Runtime.hoveredPlayerPid = nil
+    end
+
     if duiObj then SendDuiMessage(duiObj, json.encode({
         type = "render",
         open = Menu.open,
@@ -4497,21 +4568,6 @@ SendMenuState = function()
         serverInfo = string.format("FiveM | %d Players", #GetActivePlayers()),
     })) end
 end
-
-CreateThread(function()
-    while Running do
-        Wait(0)
-        local hudVisible = Menu.loaderActive
-            or (Runtime.listeningBindKey ~= nil)
-            or State.freecam
-            or State.showKeybindsHud
-            or State.grandAdminRadar
-            or (State.damagerEnabled and (State.damagerDrawFov or (State.damagerTargetDot and Runtime.damagerDot ~= nil)))
-        if duiObj and (Menu.open or Menu.watermark or hudVisible) then
-            DrawSprite(DUI_TXD, DUI_TEX, 0.5, 0.5, 1.0, 1.0, 0.0, 255, 255, 255, 255)
-        end
-    end
-end)
 
 local function StepCursor(items, startIdx, dir)
     local total = #items
@@ -4667,249 +4723,265 @@ local function ExecuteCustomBind(entry)
     end
 end
 
-CreateThread(function()
-    while Running do
-        Wait(0)
-        local nowMs = GetGameTimer()
-        if nowMs < (Runtime.pauseGuardUntil or 0) then
-            DisableControlAction(0, 199, true)
-            DisableControlAction(0, 200, true)
-        end
-        local toggleKey = Keybinds[Menu.keybindIndex].code
-        if Runtime.listeningBindKey == nil and (IsControlJustPressed(0, toggleKey) or IsDisabledControlJustPressed(0, toggleKey)) then
-            if Menu.loaderActive then
-                Menu.loaderActive = false
-                if duiObj then
-                    SendDuiMessage(duiObj, json.encode({ type = "loader", show = false, progress = 100 }))
-                end
-            end
-            Menu.open = not Menu.open
-            if Menu.open and Menu.page == "radar_list" then
-                GetRadarVehicles(true)
-            end
-            SendMenuState()
-            if SendHudState then SendHudState(PlayerPedId(), true) end
-        end
-
-        -- Interactive keybind listener when binding a feature (PRESS KEY TO BIND modal)
-        if Runtime.listeningBindKey ~= nil then
-            DisableControlAction(0, 24, true)
-            DisableControlAction(0, 25, true)
-            DisableControlAction(0, 38, true)
-            DisableControlAction(0, 44, true)
-            DisableControlAction(0, 56, true)
-            DisableControlAction(0, 172, true)
-            DisableControlAction(0, 173, true)
-            DisableControlAction(0, 174, true)
-            DisableControlAction(0, 175, true)
-            DisableControlAction(0, 176, true)
-            DisableControlAction(0, 177, true)
-            DisableControlAction(0, 194, true)
-            DisableControlAction(0, 199, true)
-            DisableControlAction(0, 200, true)
-
-            if nowMs >= (Runtime.listenReadyAt or 0) then
-                local bt = Runtime.bindTarget
-                if IsControlJustPressed(0, 200) or IsDisabledControlJustPressed(0, 200) then
-                    Runtime.listeningBindKey = nil
-                    Runtime.bindTarget = nil
-                    Runtime.pauseGuardUntil = nowMs + 250
-                    Notify("Bind cancelled.")
-                    SendMenuState()
-                    if SendHudState then SendHudState(PlayerPedId(), true) end
-                elseif IsControlJustPressed(0, 194) or IsDisabledControlJustPressed(0, 194)
-                    or ((IsControlJustPressed(0, 177) or IsDisabledControlJustPressed(0, 177)) and not (IsControlJustPressed(0, 25) or IsDisabledControlJustPressed(0, 25))) then
-                    if bt and bt.mode == "custom" and bt.id then
-                        State.customBinds[bt.id] = nil
-                        SetResourceKvp("asci_custom_binds", json.encode(State.customBinds))
-                    elseif bt and bt.key then
-                        State.binds[bt.key] = -1
-                        SetResourceKvp("asci_feature_binds", json.encode(State.binds))
-                    elseif State.binds[Runtime.listeningBindKey] ~= nil then
-                        State.binds[Runtime.listeningBindKey] = -1
-                        SetResourceKvp("asci_feature_binds", json.encode(State.binds))
-                    end
-                    Notify("Unbound: " .. (bt and bt.label or "Bind"))
-                    Runtime.listeningBindKey = nil
-                    Runtime.bindTarget = nil
-                    SendMenuState()
-                    if SendHudState then SendHudState(PlayerPedId(), true) end
-                else
-                    for _, k in ipairs(BindKeys) do
-                        if k.code >= 0 and (IsControlJustPressed(0, k.code) or IsDisabledControlJustPressed(0, k.code)) then
-                            if bt and bt.mode == "custom" and bt.id then
-                                State.customBinds[bt.id] = {
-                                    id = bt.id,
-                                    label = bt.label,
-                                    page = bt.page,
-                                    itemKey = bt.itemKey,
-                                    code = k.code,
-                                }
-                                SetResourceKvp("asci_custom_binds", json.encode(State.customBinds))
-                            else
-                                local targetK = (bt and bt.key) or Runtime.listeningBindKey
-                                State.binds[targetK] = k.code
-                                SetResourceKvp("asci_feature_binds", json.encode(State.binds))
-                            end
-                            Notify("Bound " .. (bt and bt.label or "Feature") .. " -> " .. k.label)
-                            Runtime.listeningBindKey = nil
-                            Runtime.bindTarget = nil
-                            SendMenuState()
-                            if SendHudState then SendHudState(PlayerPedId(), true) end
-                            break
-                        end
-                    end
-                end
-            end
-        else
-            if not Menu.open or Menu.page ~= "players" then Runtime.hoveredPlayerPid = nil end
-            -- Feature Hotkey Binds
-            for bKey, handler in pairs(BindHandlers) do
-                local code = State.binds[bKey]
-                local navConflict = Menu.open and (code == 56 or code == 38 or code == 44 or (code >= 172 and code <= 177))
-                if code and code >= 0 and code ~= toggleKey and not navConflict then
-                    if IsControlJustPressed(0, code) or IsDisabledControlJustPressed(0, code) then
-                        handler()
-                        if Menu.open then SendMenuState() end
-                    end
-                end
-            end
-            for _, cb in pairs(State.customBinds) do
-                local code = cb and cb.code or -1
-                local navConflict = Menu.open and (code == 56 or code == 38 or code == 44 or (code >= 172 and code <= 177))
-                if code >= 0 and code ~= toggleKey and not navConflict then
-                    if IsControlJustPressed(0, code) or IsDisabledControlJustPressed(0, code) then
-                        ExecuteCustomBind(cb)
-                        if Menu.open then SendMenuState() end
-                    end
-                end
+local function TickMenuAndBinds(ped, pid, nowMs)
+    if nowMs < (Runtime.pauseGuardUntil or 0) then
+        DisableControlAction(0, 199, true)
+        DisableControlAction(0, 200, true)
+    end
+    local toggleKey = Keybinds[Menu.keybindIndex].code
+    if Runtime.listeningBindKey == nil and not Runtime.actionBusy and (IsControlJustPressed(0, toggleKey) or IsDisabledControlJustPressed(0, toggleKey)) then
+        if Menu.loaderActive then
+            Menu.loaderActive = false
+            if duiObj then
+                SendDuiMessage(duiObj, json.encode({ type = "loader", show = false, progress = 100 }))
             end
         end
+        Menu.open = not Menu.open
+        if Menu.open and Menu.page == "radar_list" then
+            GetRadarVehicles(true)
+        end
+        SendMenuState()
+        if SendHudState then SendHudState(ped, true, nowMs) end
+    end
 
-        if Menu.open and Runtime.listeningBindKey == nil then
-            if Menu.page == "radar_list" then
-                local prevSig = Runtime.radarSig
-                GetRadarVehicles(false)
-                if Runtime.radarSig ~= prevSig then
-                    SendMenuState()
-                end
-            elseif Menu.page == "players" then
-                local nowP = GetGameTimer()
-                if (nowP - Runtime.playersLastScanMs) >= 600 then
-                    Runtime.playersLastScanMs = nowP
-                    local myC = GetEntityCoords(PlayerPedId())
-                    local ps = {}
-                    for _, pid in ipairs(GetActivePlayersList()) do
-                        local tp = GetPlayerPed(pid)
-                        local dStr = (tp ~= 0 and DoesEntityExist(tp)) and tostring(math.floor(#(myC - GetEntityCoords(tp)))) or "?"
-                        ps[#ps + 1] = tostring(GetPlayerServerId(pid)) .. ":" .. dStr
-                    end
-                    local newSig = table.concat(ps, ",")
-                    if newSig ~= Runtime.playersSig then
-                        Runtime.playersSig = newSig
-                        SendMenuState()
-                    end
-                end
-            end
+    -- Interactive keybind listener when binding a feature (PRESS KEY TO BIND modal)
+    if Runtime.listeningBindKey ~= nil then
+        DisableControlAction(0, 24, true)
+        DisableControlAction(0, 25, true)
+        DisableControlAction(0, 38, true)
+        DisableControlAction(0, 44, true)
+        DisableControlAction(0, 56, true)
+        DisableControlAction(0, 172, true)
+        DisableControlAction(0, 173, true)
+        DisableControlAction(0, 174, true)
+        DisableControlAction(0, 175, true)
+        DisableControlAction(0, 176, true)
+        DisableControlAction(0, 177, true)
+        DisableControlAction(0, 194, true)
+        DisableControlAction(0, 199, true)
+        DisableControlAction(0, 200, true)
 
-            local items = GetItemsForPage(Menu.page)
-            local total = #items
-            if Menu.page == "players" then
-                local curIt = items[Menu.cursor]
-                Runtime.hoveredPlayerPid = (curIt and curIt.playerPid) or nil
+        if nowMs >= (Runtime.listenReadyAt or 0) then
+            local bt = Runtime.bindTarget
+            if IsControlJustPressed(0, 200) or IsDisabledControlJustPressed(0, 200) then
+                Runtime.listeningBindKey = nil
+                Runtime.bindTarget = nil
+                Runtime.pauseGuardUntil = nowMs + 250
+                Notify("Bind cancelled.")
+                SendMenuState()
+                if SendHudState then SendHudState(ped, true, nowMs) end
+            elseif IsControlJustPressed(0, 194) or IsDisabledControlJustPressed(0, 194)
+                or ((IsControlJustPressed(0, 177) or IsDisabledControlJustPressed(0, 177)) and not (IsControlJustPressed(0, 25) or IsDisabledControlJustPressed(0, 25))) then
+                if bt and bt.mode == "custom" and bt.id then
+                    State.customBinds[bt.id] = nil
+                    SetResourceKvp("asci_custom_binds", json.encode(State.customBinds))
+                elseif bt and bt.key then
+                    State.binds[bt.key] = -1
+                    SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+                elseif State.binds[Runtime.listeningBindKey] ~= nil then
+                    State.binds[Runtime.listeningBindKey] = -1
+                    SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+                end
+                RebuildActiveBindCache()
+                Notify("Unbound: " .. (bt and bt.label or "Bind"))
+                Runtime.listeningBindKey = nil
+                Runtime.bindTarget = nil
+                SendMenuState()
+                if SendHudState then SendHudState(ped, true, nowMs) end
             else
-                Runtime.hoveredPlayerPid = nil
-            end
-            if total > 0 and items[Menu.cursor] and items[Menu.cursor].type == "divider" then
-                Menu.cursor = StepCursor(items, Menu.cursor, 1)
-                SendMenuState()
-            end
-
-            if toggleKey ~= 56 and (IsControlJustPressed(0, 56) or IsDisabledControlJustPressed(0, 56)) and total > 0 then -- F9 Bind Hovered Option
-                local target = ResolveHoverBindTarget(Menu.page, items[Menu.cursor])
-                if target then
-                    Runtime.bindTarget = target
-                    Runtime.listeningBindKey = target.key or target.id
-                    Runtime.listenReadyAt = nowMs + 220
-                    if Menu.sounds then PlaySoundFrontend(-1, "SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
-                    SendMenuState()
-                    if SendHudState then SendHudState(PlayerPedId(), true) end
-                else
-                    Notify("Highlight a toggle or action, then press F9 to bind.")
-                end
-            elseif IsControlJustPressed(0, 172) and total > 0 then -- Up
-                Menu.cursor = StepCursor(items, Menu.cursor, -1)
-                if Menu.sounds then PlaySoundFrontend(-1, "NAV_UP_DOWN", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
-                SendMenuState()
-            elseif IsControlJustPressed(0, 173) and total > 0 then -- Down
-                Menu.cursor = StepCursor(items, Menu.cursor, 1)
-                if Menu.sounds then PlaySoundFrontend(-1, "NAV_UP_DOWN", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
-                SendMenuState()
-            elseif IsControlJustPressed(0, 177) then -- Backspace
-                if Menu.sounds then PlaySoundFrontend(-1, "BACK", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
-                PopMenu()
-            elseif IsControlJustPressed(0, 44) or IsControlJustPressed(0, 38) then -- Q / E Tab Switch
-                local tabs = GetTabsForPage(Menu.page)
-                if #tabs > 1 then
-                    local curIdx = 1
-                    for i, t in ipairs(tabs) do if t.active then curIdx = i break end end
-                    local dir = IsControlJustPressed(0, 44) and -1 or 1
-                    local nextIdx = ((curIdx - 1 + dir) % #tabs) + 1
-                    Menu.page = tabs[nextIdx].id
-                    Menu.cursor = 1
-                    if Menu.page == "radar_list" then GetRadarVehicles(true) end
-                    if Menu.sounds then PlaySoundFrontend(-1, "NAV_LEFT_RIGHT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
-                    SendMenuState()
-                end
-            elseif total > 0 then
-                local current = items[Menu.cursor]
-                if current and (current.type == "slider" or current.type == "choice") then
-                    local tbl = current.targetTable or State
-                    if IsControlJustPressed(0, 174) or IsControlJustPressed(0, 175) then
-                        local dir = IsControlJustPressed(0, 174) and -1 or 1
-                        if current.type == "slider" then
-                            local val = (tbl[current.key] or current.min) + (dir * current.step)
-                            val = math.max(current.min, math.min(current.max, val))
-                            val = math.floor(val * 100 + 0.5) / 100
-                            tbl[current.key] = val
-                            if current.onChange then current.onChange(val) end
-                        elseif current.type == "choice" then
-                            if current.onStep then
-                                current.onStep(dir)
-                                SetResourceKvp("asci_feature_binds", json.encode(State.binds))
-                            elseif current.options then
-                                local count = #current.options
-                                local val = ((tbl[current.key] or 1) - 1 + dir) % count + 1
-                                tbl[current.key] = val
-                                if current.onChange then current.onChange(val) end
-                            end
+                for _, k in ipairs(BindKeys) do
+                    if k.code >= 0 and (IsControlJustPressed(0, k.code) or IsDisabledControlJustPressed(0, k.code)) then
+                        if bt and bt.mode == "custom" and bt.id then
+                            State.customBinds[bt.id] = {
+                                id = bt.id,
+                                label = bt.label,
+                                page = bt.page,
+                                itemKey = bt.itemKey,
+                                code = k.code,
+                            }
+                            SetResourceKvp("asci_custom_binds", json.encode(State.customBinds))
+                        else
+                            local targetK = (bt and bt.key) or Runtime.listeningBindKey
+                            State.binds[targetK] = k.code
+                            SetResourceKvp("asci_feature_binds", json.encode(State.binds))
                         end
-                        if Menu.sounds then PlaySoundFrontend(-1, "NAV_LEFT_RIGHT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
+                        RebuildActiveBindCache()
+                        Notify("Bound " .. (bt and bt.label or "Feature") .. " -> " .. k.label)
+                        Runtime.listeningBindKey = nil
+                        Runtime.bindTarget = nil
                         SendMenuState()
+                        if SendHudState then SendHudState(ped, true, nowMs) end
+                        break
                     end
                 end
+            end
+        end
+        return
+    end
 
-                if IsControlJustPressed(0, 176) and current then -- Enter
-                    if Menu.sounds then PlaySoundFrontend(-1, "SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
-                    if current.type == "submenu" then
-                        if current.onSelect then current.onSelect() else PushMenu(current.target, current.subtitle) end
-                    elseif current.type == "toggle" then
-                        local tbl = current.targetTable or State
-                        tbl[current.key] = not tbl[current.key]
-                        if current.onToggle then current.onToggle(tbl[current.key]) end
-                        SendMenuState()
-                    elseif current.type == "choice" and current.onSelect then
-                        current.onSelect()
-                        SendMenuState()
-                    elseif current.type == "action" and current.onSelect then
-                        current.onSelect()
-                        SendMenuState()
-                    end
+    if not Menu.open or Menu.page ~= "players" then Runtime.hoveredPlayerPid = nil end
+    -- Active Feature Hotkey Binds (cached flat lists)
+    local fixedBinds = Runtime.activeFixedBinds
+    for i = 1, #fixedBinds do
+        local fb = fixedBinds[i]
+        local code = fb.code
+        local navConflict = Menu.open and (code == 56 or code == 38 or code == 44 or (code >= 172 and code <= 177))
+        if code ~= toggleKey and not navConflict then
+            if IsControlJustPressed(0, code) or IsDisabledControlJustPressed(0, code) then
+                local handler = BindHandlers[fb.key]
+                if handler then
+                    handler()
+                    if Menu.open then SendMenuState() end
                 end
             end
         end
     end
-end)
+    local customBinds = Runtime.activeCustomBinds
+    for i = 1, #customBinds do
+        local cb = customBinds[i]
+        local code = cb.code
+        local navConflict = Menu.open and (code == 56 or code == 38 or code == 44 or (code >= 172 and code <= 177))
+        if code ~= toggleKey and not navConflict then
+            if IsControlJustPressed(0, code) or IsDisabledControlJustPressed(0, code) then
+                ExecuteCustomBind(cb)
+                if Menu.open then SendMenuState() end
+            end
+        end
+    end
+
+    if not Menu.open or Runtime.actionBusy then return end
+
+    if Menu.page == "radar_list" then
+        local prevSig = Runtime.radarSig
+        GetRadarVehicles(false)
+        if Runtime.radarSig ~= prevSig then
+            SendMenuState()
+        end
+    elseif Menu.page == "players" then
+        if (nowMs - Runtime.playersLastScanMs) >= 750 then
+            Runtime.playersLastScanMs = nowMs
+            local myC = GetEntityCoords(ped)
+            local ps = {}
+            for _, p in ipairs(GetActivePlayers()) do
+                local tp = GetPlayerPed(p)
+                local dStr = (tp ~= 0 and DoesEntityExist(tp)) and tostring(math.floor(#(myC - GetEntityCoords(tp)))) or "?"
+                ps[#ps + 1] = tostring(GetPlayerServerId(p)) .. ":" .. dStr
+            end
+            table.sort(ps)
+            local newSig = table.concat(ps, ",")
+            if newSig ~= Runtime.playersSig then
+                Runtime.playersSig = newSig
+                SendMenuState()
+            end
+        end
+    elseif Menu.page == "settings_fps" then
+        if (nowMs - (Runtime.fpsPageLastRefreshMs or 0)) >= 1000 then
+            Runtime.fpsPageLastRefreshMs = nowMs
+            SendMenuState()
+        end
+    end
+
+    local items = (Runtime.cachedMenuPage == Menu.page) and Runtime.cachedMenuItems or nil
+    if not items then
+        SendMenuState()
+        items = Runtime.cachedMenuItems or {}
+    end
+    local total = #items
+    if Menu.page == "players" then
+        local curIt = items[Menu.cursor]
+        Runtime.hoveredPlayerPid = (curIt and curIt.playerPid) or nil
+    else
+        Runtime.hoveredPlayerPid = nil
+    end
+
+    if toggleKey ~= 56 and (IsControlJustPressed(0, 56) or IsDisabledControlJustPressed(0, 56)) and total > 0 then -- F9 Bind Hovered Option
+        local target = ResolveHoverBindTarget(Menu.page, items[Menu.cursor])
+        if target then
+            Runtime.bindTarget = target
+            Runtime.listeningBindKey = target.key or target.id
+            Runtime.listenReadyAt = nowMs + 220
+            if Menu.sounds then PlaySoundFrontend(-1, "SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
+            SendMenuState()
+            if SendHudState then SendHudState(ped, true, nowMs) end
+        else
+            Notify("Highlight a toggle or action, then press F9 to bind.")
+        end
+    elseif IsControlJustPressed(0, 172) and total > 0 then -- Up
+        Menu.cursor = StepCursor(items, Menu.cursor, -1)
+        if Menu.sounds then PlaySoundFrontend(-1, "NAV_UP_DOWN", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
+        SendMenuState()
+    elseif IsControlJustPressed(0, 173) and total > 0 then -- Down
+        Menu.cursor = StepCursor(items, Menu.cursor, 1)
+        if Menu.sounds then PlaySoundFrontend(-1, "NAV_UP_DOWN", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
+        SendMenuState()
+    elseif IsControlJustPressed(0, 177) then -- Backspace
+        if Menu.sounds then PlaySoundFrontend(-1, "BACK", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
+        PopMenu()
+    elseif IsControlJustPressed(0, 44) or IsControlJustPressed(0, 38) then -- Q / E Tab Switch
+        local tabs = GetTabsForPage(Menu.page)
+        if #tabs > 1 then
+            local curIdx = 1
+            for i, t in ipairs(tabs) do if t.active then curIdx = i break end end
+            local dir = IsControlJustPressed(0, 44) and -1 or 1
+            local nextIdx = ((curIdx - 1 + dir) % #tabs) + 1
+            Menu.page = tabs[nextIdx].id
+            Menu.cursor = 1
+            if Menu.page == "radar_list" then GetRadarVehicles(true) end
+            if Menu.sounds then PlaySoundFrontend(-1, "NAV_LEFT_RIGHT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
+            SendMenuState()
+        end
+    elseif total > 0 then
+        local current = items[Menu.cursor]
+        if current and (current.type == "slider" or current.type == "choice") then
+            local tbl = current.targetTable or State
+            if IsControlJustPressed(0, 174) or IsControlJustPressed(0, 175) then
+                local dir = IsControlJustPressed(0, 174) and -1 or 1
+                if current.type == "slider" then
+                    local val = (tbl[current.key] or current.min) + (dir * current.step)
+                    val = math.max(current.min, math.min(current.max, val))
+                    val = math.floor(val * 100 + 0.5) / 100
+                    tbl[current.key] = val
+                    if current.onChange then current.onChange(val) end
+                elseif current.type == "choice" then
+                    if current.onStep then
+                        current.onStep(dir)
+                        SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+                        RebuildActiveBindCache()
+                    elseif current.options then
+                        local count = #current.options
+                        local val = ((tbl[current.key] or 1) - 1 + dir) % count + 1
+                        tbl[current.key] = val
+                        if current.onChange then current.onChange(val) end
+                    end
+                end
+                if Menu.sounds then PlaySoundFrontend(-1, "NAV_LEFT_RIGHT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
+                SendMenuState()
+            end
+        end
+
+        if IsControlJustPressed(0, 176) and current then -- Enter
+            if Menu.sounds then PlaySoundFrontend(-1, "SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
+            if current.type == "submenu" then
+                if current.onSelect then current.onSelect() else PushMenu(current.target, current.subtitle) end
+            elseif current.type == "toggle" then
+                local tbl = current.targetTable or State
+                tbl[current.key] = not tbl[current.key]
+                if current.onToggle then current.onToggle(tbl[current.key]) end
+                SendMenuState()
+            elseif current.type == "choice" and current.onSelect then
+                current.onSelect()
+                SendMenuState()
+            elseif current.type == "action" and current.onSelect then
+                Runtime.actionBusy = true
+                CreateThread(function()
+                    pcall(current.onSelect)
+                    Runtime.actionBusy = false
+                    SendMenuState()
+                end)
+            end
+        end
+    end
+end
 
 --==============================================================================
 -- Feature Subsystems & Execution Thread
@@ -5211,11 +5283,7 @@ local function TickFreecam(ped, pid)
     SyncGrandPositionAc()
 
     -- Aim target detection & ground raycast
-    local sw, sh = 1920, 1080
-    if type(GetActiveScreenResolution) == "function" then
-        local ax, ay = GetActiveScreenResolution()
-        if ax and ay and ax > 0 and ay > 0 then sw, sh = ax, ay end
-    end
+    local sw, sh = Runtime.screenW or 1920, Runtime.screenH or 1080
     local bestP, bestPid, bestNm, bestD, bestPx = 0, nil, "", 0, 95.0
     for _, tPid in ipairs(GetActivePlayers()) do
         if tPid ~= pid then
@@ -5493,13 +5561,15 @@ local function CollectDamagerTargets(ped, pid, sw, sh)
     local boneId = DamagerBoneIds[State.damagerBone or 1] or 31086
     local maxFov = Clamp(State.damagerFov or 140.0, 5.0, 1000.0)
     local maxDist = Clamp(State.damagerMaxDist or 250.0, 1.0, 1000.0)
+    local maxDistSq = maxDist * maxDist
 
     local function tryAddPed(tPed)
         if not tPed or tPed == 0 or tPed == ped or seen[tPed] or not DoesEntityExist(tPed) then return end
         seen[tPed] = true
         if State.damagerIgnoreDead and (IsEntityDead(tPed) or GetEntityHealth(tPed) <= 0) then return end
         local tc = GetEntityCoords(tPed)
-        if #(myC - tc) > maxDist then return end
+        local dx, dy, dz = myC.x - tc.x, myC.y - tc.y, myC.z - tc.z
+        if (dx * dx + dy * dy + dz * dz) > maxDistSq then return end
         if State.damagerVisibleOnly and not HasEntityClearLosToEntity(ped, tPed, 17) then return end
         local bone = GetPedBoneCoords(tPed, boneId, 0.0, 0.0, 0.0)
         if not bone or (bone.x == 0.0 and bone.y == 0.0 and bone.z == 0.0) then bone = tc + vector3(0.0, 0.0, 0.6) end
@@ -5533,11 +5603,7 @@ local function TickDamager(ped, pid)
         return
     end
 
-    local sw, sh = 1920, 1080
-    if type(GetActiveScreenResolution) == "function" then
-        local ax, ay = GetActiveScreenResolution()
-        if ax and ay and ax > 0 and ay > 0 then sw, sh = ax, ay end
-    end
+    local sw, sh = Runtime.screenW or 1920, Runtime.screenH or 1080
     Runtime.damagerResH = sh
 
     local targets = CollectDamagerTargets(ped, pid, sw, sh)
@@ -5681,12 +5747,38 @@ local function BuildKeybindsHudPayload()
     return (#rows > 0) and rows or nil, table.concat(sigParts, "|")
 end
 
-SendHudState = function(ped, force)
+SendHudState = function(ped, force, nowMs)
     if not duiObj then return end
-    local now = GetGameTimer()
-    local ac = Menu.accent
-
+    local now = nowMs or GetGameTimer()
     local fcActive = (State.freecam == true) and (not Menu.open)
+    local dmgOn = (State.damagerEnabled == true)
+    local kbOn = (State.showKeybindsHud == true)
+    local admOn = (State.grandAdminRadar == true)
+    local bpActive = (Runtime.listeningBindKey ~= nil)
+
+    if not force and not fcActive and not dmgOn and not kbOn and not admOn and not bpActive then
+        if Runtime.hudAllIdle then return end
+        Runtime.hudAllIdle = true
+        Runtime.hudSig = "IDLE"
+        Runtime.lastHudMs = now
+        SendDuiMessage(duiObj, json.encode({
+            type = "hud",
+            freecam = { active = false },
+            damager = { enabled = false },
+            keybinds = { show = false },
+            adminRadar = { show = false },
+            bindPrompt = { active = false },
+        }))
+        return
+    end
+
+    if not force and not fcActive and not dmgOn and not bpActive and (now - (Runtime.lastHudScanMs or 0)) < 90 then
+        return
+    end
+    Runtime.lastHudScanMs = now
+    Runtime.hudAllIdle = false
+
+    local ac = Menu.accent
     local total = #FreecamModes
     local sel = Clamp(State.freecamMode or 1, 1, total)
     local prevIdx = ((sel - 2) % total) + 1
@@ -5706,12 +5798,11 @@ SendHudState = function(ped, force)
     if fcActive and Runtime.fcAimTarget and DoesEntityExist(Runtime.fcAimTarget.ped) then
         fcTarget = string.format("%s [%dm]", Runtime.fcAimTarget.name, Runtime.fcAimTarget.dist)
     elseif fcActive and (sel == 15 or sel == 16) and Runtime.fcAimVeh and DoesEntityExist(Runtime.fcAimVeh) then
-        local vName = GetDisplayNameFromVehicleModel(GetEntityModel(Runtime.fcAimVeh)) or "VEH"
+        local vName = GetCachedVehModelName(Runtime.fcAimVeh)
         local distM = Runtime.fcPos and math.floor(#(GetEntityCoords(Runtime.fcAimVeh) - Runtime.fcPos)) or 0
         fcTarget = string.format("%s [%dm]", vName, distM)
     end
 
-    local dmgOn = (State.damagerEnabled == true)
     local dmgFovOn = dmgOn and (State.damagerDrawFov == true)
     local dmgRainbow = dmgFovOn and (State.damagerRainbowFov == true)
     local dmgDotOn = dmgOn and (State.damagerTargetDot == true) and (Runtime.damagerDot ~= nil)
@@ -5721,7 +5812,6 @@ SendHudState = function(ped, force)
     local kbItems, kbSig = BuildKeybindsHudPayload()
     local admItems, admSig = CollectGrandAdminRadar(ped)
 
-    local bpActive = (Runtime.listeningBindKey ~= nil)
     local bt = Runtime.bindTarget
     local bpFeature = bpActive and (bt and bt.label or Runtime.listeningBindKey) or ""
     local bpCurrent = bpActive and (bt and bt.current or "None") or ""
@@ -5780,9 +5870,9 @@ SendHudState = function(ped, force)
     }))
 end
 
-local function TickGrandSync()
+local function TickGrandSync(nowMs)
     if not State.grandAcBypass then return end
-    local now = GetGameTimer()
+    local now = nowMs or GetGameTimer()
     local mask = ComputeGrandBypassMask()
     if mask ~= Runtime.grandLastMask or (now - Runtime.grandLastSyncMs) >= 1500 then
         Runtime.grandLastSyncMs = now
@@ -5791,8 +5881,21 @@ local function TickGrandSync()
 end
 
 local function TickMovement(ped, pid)
-    SetEntityInvincible(ped, State.godmode)
-    SetPlayerInvincible(pid, State.godmode)
+    if State.godmode then
+        SetEntityInvincible(ped, true)
+        SetPlayerInvincible(pid, true)
+        Runtime.wasGodmode = true
+    elseif Runtime.wasGodmode then
+        SetEntityInvincible(ped, false)
+        SetPlayerInvincible(pid, false)
+        Runtime.wasGodmode = false
+    end
+
+    local flying = (State.noclip or State.flyMode) and (not State.freecam)
+    if not (State.autoHeal or State.semiGodmode or State.autoArmor or State.infStamina or State.superJump
+        or State.noRagdoll or State.antiRagdoll or State.superSlide or flying or Runtime.wasFlightActive) then
+        return
+    end
 
     if (State.autoHeal or State.semiGodmode) and GetEntityHealth(ped) < GetEntityMaxHealth(ped) then
         SetEntityHealth(ped, GetEntityMaxHealth(ped))
@@ -5806,6 +5909,7 @@ local function TickMovement(ped, pid)
     end
 
     if State.noclip and not State.freecam then
+        Runtime.wasFlightActive = true
         local ent = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or ped
         local c = GetEntityCoords(ent)
         local dir = RotationToDirection(GetGameplayCamRot(2))
@@ -5818,16 +5922,8 @@ local function TickMovement(ped, pid)
         if IsControlPressed(0, 22) then nz = nz + speed * 0.6 end
         if IsControlPressed(0, 36) then nz = nz - speed * 0.6 end
         SetEntityCoordsNoOffset(ent, nx, ny, nz, true, true, true)
-    elseif not State.freecam then
-        local ent = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or ped
-        if IsEntityPositionFrozen(ent) and not State.flyMode and not Runtime.fcBusy and not Runtime.bhBusy then
-            FreezeEntityPosition(ent, false)
-            SetEntityCollision(ent, true, true)
-        end
-    end
-
-    -- Smooth Fly Mode (works on foot or in vehicle, WASD + Space/Ctrl + Shift)
-    if State.flyMode and not State.noclip and not State.freecam then
+    elseif State.flyMode and not State.noclip and not State.freecam then
+        Runtime.wasFlightActive = true
         local ent = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or ped
         local camRot = GetGameplayCamRot(2)
         local fwd = RotationToDirection(camRot)
@@ -5842,13 +5938,32 @@ local function TickMovement(ped, pid)
         if IsControlPressed(0, 22) then vz = vz + speed * 0.7 end
         if IsControlPressed(0, 36) then vz = vz - speed * 0.7 end
         SetEntityVelocity(ent, vx, vy, vz)
+    elseif Runtime.wasFlightActive and not State.freecam then
+        Runtime.wasFlightActive = false
+        local ent = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or ped
+        if IsEntityPositionFrozen(ent) and not Runtime.fcBusy and not Runtime.bhBusy then
+            FreezeEntityPosition(ent, false)
+            SetEntityCollision(ent, true, true)
+        end
     end
 end
 
 local function TickVehicles(ped)
+    local anyVehCheat = State.vehGod or State.vehAutoRepair or State.hornBoost or State.shiftBoost
+        or State.vehicleJump or State.engineBoost or State.instantBrake or State.autoFlip
+        or State.flyVehicle or State.rainbowPaint
+    if not anyVehCheat and not Runtime.wasVehGod then return end
     if not IsPedInAnyVehicle(ped, false) then return end
     local veh = GetVehiclePedIsIn(ped, false)
-    if State.vehGod then SetEntityInvincible(veh, true); SetVehicleCanBeVisiblyDamaged(veh, false) end
+    if State.vehGod then
+        SetEntityInvincible(veh, true)
+        SetVehicleCanBeVisiblyDamaged(veh, false)
+        Runtime.wasVehGod = true
+    elseif Runtime.wasVehGod then
+        SetEntityInvincible(veh, false)
+        SetVehicleCanBeVisiblyDamaged(veh, true)
+        Runtime.wasVehGod = false
+    end
     if State.vehAutoRepair and IsVehicleDamaged(veh) then SetVehicleFixed(veh); SetVehicleDirtLevel(veh, 0.0) end
     if State.hornBoost and IsControlPressed(0, 86) then SetVehicleForwardSpeed(veh, State.hornBoostPower) end
     if State.shiftBoost and IsControlPressed(0, 21) then SetVehicleForwardSpeed(veh, math.max(GetEntitySpeed(veh) + 2.5, 55.0)) end
@@ -5871,48 +5986,60 @@ local function TickVehicles(ped)
 end
 
 local function TickWeapons(ped, pid)
-    local _, weap = GetCurrentPedWeapon(ped, true)
-    if weap ~= 0 then
-        if State.infAmmo then SetPedInfiniteAmmo(ped, true, weap) end
-        if State.infClip then SetPedInfiniteAmmoClip(ped, true) end
-        if State.explosiveAmmo then SetExplosiveAmmoThisFrame(pid) end
-        if State.fireAmmo then SetFireAmmoThisFrame(pid) end
-        SetPlayerWeaponDamageModifier(pid, State.oneShot and 100.0 or 1.0)
-        if State.rapidFire and IsPedShooting(ped) then ClearPedTasks(ped) end
-        if State.invisibleWeapon then SetPedCurrentWeaponVisible(ped, false, false, false, false) end
+    if State.oneShot then
+        if not Runtime.wasOneShot then Runtime.wasOneShot = true end
+        SetPlayerWeaponDamageModifier(pid, 100.0)
+    elseif Runtime.wasOneShot then
+        SetPlayerWeaponDamageModifier(pid, 1.0)
+        Runtime.wasOneShot = false
+    end
 
-        if IsPedShooting(ped) then
-            if State.deleteGun then
-                local hit, _, ent = RaycastFromCamera(250.0)
-                if hit and DoesEntityExist(ent) and ent ~= ped then SetEntityAsMissionEntity(ent, true, true); DeleteEntity(ent) end
-            end
-            if State.teleportGun then
-                local hit, c = RaycastFromCamera(300.0)
-                if hit then TeleportToCoords(c.x, c.y, c.z + 1.0) end
-            end
-            if State.explosionGun then
-                local hit, c = RaycastFromCamera(300.0)
-                if hit then AddExplosion(c.x, c.y, c.z, 2, 100.0, true, false, 1.0) end
-            end
-            if State.gravityGun then
-                local hit, _, ent = RaycastFromCamera(250.0)
-                if hit and DoesEntityExist(ent) and ent ~= ped then ApplyForceToEntity(ent, 1, 0.0, 0.0, 45.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true) end
-            end
-            if State.vehicleGun then
-                local h = RequestModelSync("adder")
-                if h then
-                    local dir = RotationToDirection(GetGameplayCamRot(2))
-                    local c = GetOffsetFromEntityInWorldCoords(ped, 0.0, 3.0, 0.5)
-                    local v = CreateVehicle(h, c.x, c.y, c.z, GetEntityHeading(ped), true, false)
-                    SetEntityVelocity(v, dir.x * 80.0, dir.y * 80.0, dir.z * 80.0)
-                    SetModelAsNoLongerNeeded(h)
+    local hasWepMod = State.infAmmo or State.infClip or State.explosiveAmmo or State.fireAmmo
+        or State.rapidFire or State.invisibleWeapon or State.deleteGun or State.teleportGun
+        or State.explosionGun or State.gravityGun or State.vehicleGun or State.pedGun
+    if hasWepMod then
+        local _, weap = GetCurrentPedWeapon(ped, true)
+        if weap ~= 0 then
+            if State.infAmmo then SetPedInfiniteAmmo(ped, true, weap) end
+            if State.infClip then SetPedInfiniteAmmoClip(ped, true) end
+            if State.explosiveAmmo then SetExplosiveAmmoThisFrame(pid) end
+            if State.fireAmmo then SetFireAmmoThisFrame(pid) end
+            if State.rapidFire and IsPedShooting(ped) then ClearPedTasks(ped) end
+            if State.invisibleWeapon then SetPedCurrentWeaponVisible(ped, false, false, false, false) end
+
+            if IsPedShooting(ped) then
+                if State.deleteGun then
+                    local hit, _, ent = RaycastFromCamera(250.0)
+                    if hit and DoesEntityExist(ent) and ent ~= ped then SetEntityAsMissionEntity(ent, true, true); DeleteEntity(ent) end
                 end
-            end
-            if State.pedGun then
-                local hit, c = RaycastFromCamera(250.0)
-                if hit then
-                    local h = RequestModelSync("s_m_y_clown_01")
-                    if h then CreatePed(4, h, c.x, c.y, c.z, 0.0, true, false); SetModelAsNoLongerNeeded(h) end
+                if State.teleportGun then
+                    local hit, c = RaycastFromCamera(300.0)
+                    if hit then TeleportToCoords(c.x, c.y, c.z + 1.0) end
+                end
+                if State.explosionGun then
+                    local hit, c = RaycastFromCamera(300.0)
+                    if hit then AddExplosion(c.x, c.y, c.z, 2, 100.0, true, false, 1.0) end
+                end
+                if State.gravityGun then
+                    local hit, _, ent = RaycastFromCamera(250.0)
+                    if hit and DoesEntityExist(ent) and ent ~= ped then ApplyForceToEntity(ent, 1, 0.0, 0.0, 45.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true) end
+                end
+                if State.vehicleGun then
+                    local h = RequestModelSync("adder")
+                    if h then
+                        local dir = RotationToDirection(GetGameplayCamRot(2))
+                        local c = GetOffsetFromEntityInWorldCoords(ped, 0.0, 3.0, 0.5)
+                        local v = CreateVehicle(h, c.x, c.y, c.z, GetEntityHeading(ped), true, false)
+                        SetEntityVelocity(v, dir.x * 80.0, dir.y * 80.0, dir.z * 80.0)
+                        SetModelAsNoLongerNeeded(h)
+                    end
+                end
+                if State.pedGun then
+                    local hit, c = RaycastFromCamera(250.0)
+                    if hit then
+                        local h = RequestModelSync("s_m_y_clown_01")
+                        if h then CreatePed(4, h, c.x, c.y, c.z, 0.0, true, false); SetModelAsNoLongerNeeded(h) end
+                    end
                 end
             end
         end
@@ -5948,9 +6075,22 @@ local function TickWeapons(ped, pid)
 end
 
 local function TickVisualsAndEsp(ped, pid)
+    local espPlayers = State.espBoxes or State.espSkeleton or State.espNames or State.espDistance or State.espHealth or State.espLines
+    local snapPid = State.playerTargetSnapline and (Runtime.hoveredPlayerPid or State.selectedPlayer) or nil
+    local hasSnap = (snapPid ~= nil and snapPid ~= pid)
+    if not (State.crosshair and not State.freecam)
+        and not State.lockTime
+        and not (State.fovOverride or Runtime.customCam)
+        and not espPlayers
+        and not hasSnap
+        and not State.espVehicles then
+        return
+    end
+
+    local ac = Menu.accent
     if State.crosshair and not State.freecam then
-        DrawRect(0.5, 0.5, 0.008, 0.002, Menu.accent.r, Menu.accent.g, Menu.accent.b, 255)
-        DrawRect(0.5, 0.5, 0.0015, 0.014, Menu.accent.r, Menu.accent.g, Menu.accent.b, 255)
+        DrawRect(0.5, 0.5, 0.008, 0.002, ac.r, ac.g, ac.b, 255)
+        DrawRect(0.5, 0.5, 0.0015, 0.014, ac.r, ac.g, ac.b, 255)
     end
     if State.lockTime then NetworkOverrideClockTime(math.floor(State.timeHour), 0, 0) end
 
@@ -5966,37 +6106,38 @@ local function TickVisualsAndEsp(ped, pid)
         Runtime.customCam = nil
     end
 
-    if State.espBoxes or State.espSkeleton or State.espNames or State.espDistance or State.espHealth or State.espLines then
-        local myC = GetEntityCoords(ped)
+    local myC = nil
+    if espPlayers then
+        myC = GetEntityCoords(ped)
+        local maxRange = State.espRange or 300.0
+        local maxSq = maxRange * maxRange
+        local needBox = State.espBoxes or State.espHealth
         for _, tPid in ipairs(GetActivePlayers()) do
             if tPid ~= pid then
                 local tPed = GetPlayerPed(tPid)
-                if DoesEntityExist(tPed) and not IsEntityDead(tPed) then
+                if tPed ~= 0 and DoesEntityExist(tPed) and not IsEntityDead(tPed) then
                     local tC = GetEntityCoords(tPed)
-                    local dist = #(myC - tC)
-                    if dist <= State.espRange then
+                    local dx, dy, dz = myC.x - tC.x, myC.y - tC.y, myC.z - tC.z
+                    local dSq = dx * dx + dy * dy + dz * dz
+                    if dSq <= maxSq then
                         local onScreen, sx, sy = World3dToScreen2d(tC.x, tC.y, tC.z + 0.95)
-                        local _, _, by = World3dToScreen2d(tC.x, tC.y, tC.z - 0.95)
                         if onScreen then
-                            local boxH = math.max(0.03, math.abs(by - sy))
-                            local boxW = boxH * 0.45
-                            local cx, cy = sx, (sy + by) / 2
-                            local ac = Menu.accent
+                            local boxH, boxW, cx, cy = 0.05, 0.022, sx, sy
+                            if needBox then
+                                local _, _, by = World3dToScreen2d(tC.x, tC.y, tC.z - 0.95)
+                                boxH = math.max(0.03, math.abs(by - sy))
+                                boxW = boxH * 0.45
+                                cy = (sy + by) * 0.5
+                            end
                             if State.espBoxes then
-                                DrawRect(cx, cy - boxH / 2, boxW, 0.0015, ac.r, ac.g, ac.b, 255)
-                                DrawRect(cx, cy + boxH / 2, boxW, 0.0015, ac.r, ac.g, ac.b, 255)
-                                DrawRect(cx - boxW / 2, cy, 0.0012, boxH, ac.r, ac.g, ac.b, 255)
-                                DrawRect(cx + boxW / 2, cy, 0.0012, boxH, ac.r, ac.g, ac.b, 255)
+                                DrawRect(cx, cy - boxH * 0.5, boxW, 0.0015, ac.r, ac.g, ac.b, 255)
+                                DrawRect(cx, cy + boxH * 0.5, boxW, 0.0015, ac.r, ac.g, ac.b, 255)
+                                DrawRect(cx - boxW * 0.5, cy, 0.0012, boxH, ac.r, ac.g, ac.b, 255)
+                                DrawRect(cx + boxW * 0.5, cy, 0.0012, boxH, ac.r, ac.g, ac.b, 255)
                             end
                             if State.espSkeleton then
-                                local bones = {
-                                    {31086, 39317}, {39317, 24818}, {24818, 11816},
-                                    {24818, 45509}, {45509, 61163}, {61163, 18905},
-                                    {24818, 40269}, {40269, 28252}, {28252, 57005},
-                                    {11816, 58271}, {58271, 63931}, {63931, 14201},
-                                    {11816, 51826}, {51826, 36864}, {36864, 52301}
-                                }
-                                for _, pair in ipairs(bones) do
+                                for bi = 1, #ESP_BONE_PAIRS do
+                                    local pair = ESP_BONE_PAIRS[bi]
                                     local b1 = GetPedBoneCoords(tPed, pair[1], 0.0, 0.0, 0.0)
                                     local b2 = GetPedBoneCoords(tPed, pair[2], 0.0, 0.0, 0.0)
                                     DrawLine(b1.x, b1.y, b1.z, b2.x, b2.y, b2.z, ac.r, ac.g, ac.b, 235)
@@ -6006,15 +6147,15 @@ local function TickVisualsAndEsp(ped, pid)
                                 local hp = math.max(0, GetEntityHealth(tPed) - 100)
                                 local maxHp = math.max(1, GetEntityMaxHealth(tPed) - 100)
                                 local ratio = math.min(1.0, hp / maxHp)
-                                DrawRect(cx - boxW / 2 - 0.004, cy, 0.002, boxH, 20, 20, 20, 200)
-                                DrawRect(cx - boxW / 2 - 0.004, cy + (boxH * (1 - ratio)) / 2, 0.002, boxH * ratio, 50, 220, 80, 255)
+                                DrawRect(cx - boxW * 0.5 - 0.004, cy, 0.002, boxH, 20, 20, 20, 200)
+                                DrawRect(cx - boxW * 0.5 - 0.004, cy + (boxH * (1 - ratio)) * 0.5, 0.002, boxH * ratio, 50, 220, 80, 255)
                             end
-                            local parts = {}
-                            if State.espNames then
-                                table.insert(parts, State.streamerMode and ("Player #" .. GetPlayerServerId(tPid)) or (GetPlayerName(tPid) or "Player"))
+                            if State.espNames or State.espDistance then
+                                local nameStr = State.espNames and (State.streamerMode and ("Player #" .. GetPlayerServerId(tPid)) or (GetPlayerName(tPid) or "Player")) or nil
+                                local distStr = State.espDistance and string.format("[%.0fm]", math.sqrt(dSq)) or nil
+                                local labelTxt = (nameStr and distStr) and (nameStr .. " " .. distStr) or (nameStr or distStr)
+                                if labelTxt then DrawText3D(tC.x, tC.y, tC.z + 1.1, labelTxt, 255, 255, 255) end
                             end
-                            if State.espDistance then table.insert(parts, string.format("[%.0fm]", dist)) end
-                            if #parts > 0 then DrawText3D(tC.x, tC.y, tC.z + 1.1, table.concat(parts, " "), 255, 255, 255) end
                             if State.espLines then DrawLine(myC.x, myC.y, myC.z, tC.x, tC.y, tC.z, ac.r, ac.g, ac.b, 200) end
                         end
                     end
@@ -6023,32 +6164,33 @@ local function TickVisualsAndEsp(ped, pid)
         end
     end
 
-    if State.playerTargetSnapline then
-        local snapPid = Runtime.hoveredPlayerPid or State.selectedPlayer
-        if snapPid and snapPid ~= pid and NetworkIsPlayerActive(snapPid) then
-            local tPed = GetPlayerPed(snapPid)
-            if tPed ~= 0 and DoesEntityExist(tPed) then
-                local myC = GetEntityCoords(ped)
-                local tC = GetEntityCoords(tPed)
-                local dist = #(myC - tC)
-                local ac = Menu.accent
-                DrawLine(myC.x, myC.y, myC.z, tC.x, tC.y, tC.z, ac.r, ac.g, ac.b, 255)
-                pcall(DrawMarker, 2, tC.x, tC.y, tC.z + 1.45, 0.0, 0.0, 0.0, 180.0, 0.0, 0.0, 0.32, 0.32, 0.32, ac.r, ac.g, ac.b, 220, true, true, 2, false, nil, nil, false)
-                local nm = State.streamerMode and ("Player #" .. GetPlayerServerId(snapPid)) or (GetPlayerName(snapPid) or "Target")
-                DrawText3D(tC.x, tC.y, tC.z + 1.05, string.format("[TARGET] %s [%.0fm]", nm, dist), ac.r, ac.g, ac.b)
-            end
+    if hasSnap and NetworkIsPlayerActive(snapPid) then
+        local tPed = GetPlayerPed(snapPid)
+        if tPed ~= 0 and DoesEntityExist(tPed) then
+            myC = myC or GetEntityCoords(ped)
+            local tC = GetEntityCoords(tPed)
+            local dist = #(myC - tC)
+            DrawLine(myC.x, myC.y, myC.z, tC.x, tC.y, tC.z, ac.r, ac.g, ac.b, 255)
+            pcall(DrawMarker, 2, tC.x, tC.y, tC.z + 1.45, 0.0, 0.0, 0.0, 180.0, 0.0, 0.0, 0.32, 0.32, 0.32, ac.r, ac.g, ac.b, 220, true, true, 2, false, nil, nil, false)
+            local nm = State.streamerMode and ("Player #" .. GetPlayerServerId(snapPid)) or (GetPlayerName(snapPid) or "Target")
+            DrawText3D(tC.x, tC.y, tC.z + 1.05, string.format("[TARGET] %s [%.0fm]", nm, dist), ac.r, ac.g, ac.b)
         end
     end
 
     if State.espVehicles then
-        local myC = GetEntityCoords(ped)
-        local myVeh = GetVehiclePedIsIn(ped, false)
-        for _, v in ipairs(GetVehiclesPool()) do
-            if v ~= myVeh then
+        myC = myC or GetEntityCoords(ped)
+        local myVeh = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or 0
+        local maxRange = State.espRange or 300.0
+        local maxSq = maxRange * maxRange
+        local pool = (type(GetGamePool) == "function") and (GetGamePool("CVehicle") or {}) or GetVehiclesPool()
+        for i = 1, #pool do
+            local v = pool[i]
+            if v ~= myVeh and v ~= 0 and DoesEntityExist(v) then
                 local vc = GetEntityCoords(v)
-                local dist = #(myC - vc)
-                if dist <= State.espRange then
-                    DrawText3D(vc.x, vc.y, vc.z + 1.0, string.format("%s [%.0fm]", GetDisplayNameFromVehicleModel(GetEntityModel(v)), dist), 120, 200, 255)
+                local dx, dy, dz = myC.x - vc.x, myC.y - vc.y, myC.z - vc.z
+                local dSq = dx * dx + dy * dy + dz * dz
+                if dSq <= maxSq then
+                    DrawText3D(vc.x, vc.y, vc.z + 1.0, string.format("%s [%.0fm]", GetCachedVehModelName(v), math.sqrt(dSq)), 120, 200, 255)
                 end
             end
         end
@@ -6056,13 +6198,23 @@ local function TickVisualsAndEsp(ped, pid)
 end
 
 local function TickProtections(ped)
+    if not (State.hideHud or State.forceRadar or State.antiAfk or State.antiTaze or State.antiFreeze
+        or State.antiFire or State.antiExplosion or State.antiAttach or State.antiParticle or Runtime.wasAntiExplosion) then
+        return
+    end
     if State.hideHud then HideHudAndRadarThisFrame() end
     if State.forceRadar then DisplayRadar(true) end
     if State.antiAfk then ResetPedMovementClipset(ped, 0.0) end
     if State.antiTaze and IsPedBeingStunned(ped, 0) then ClearPedTasksImmediately(ped) end
     if State.antiFreeze then FreezeEntityPosition(ped, false) end
     if State.antiFire and IsEntityOnFire(ped) then StopEntityFire(ped) end
-    if State.antiExplosion then SetEntityProofs(ped, false, true, true, false, false, false, false, false) end
+    if State.antiExplosion then
+        SetEntityProofs(ped, false, true, true, false, false, false, false, false)
+        Runtime.wasAntiExplosion = true
+    elseif Runtime.wasAntiExplosion then
+        SetEntityProofs(ped, false, false, false, false, false, false, false, false)
+        Runtime.wasAntiExplosion = false
+    end
     if State.antiAttach and IsEntityAttached(ped) then DetachEntity(ped, true, false) end
     if State.antiParticle then RemoveParticleFxInRange(GetEntityCoords(ped), 15.0) end
 end
@@ -6122,9 +6274,21 @@ CreateThread(function()
     end
     while Running do
         Wait(0)
+        local nowMs = GetGameTimer()
         local ped = PlayerPedId()
         local pid = PlayerId()
 
+        if (nowMs - (Runtime.screenLastCheckMs or 0)) >= 1500 then
+            Runtime.screenLastCheckMs = nowMs
+            if type(GetActiveScreenResolution) == "function" then
+                local ax, ay = GetActiveScreenResolution()
+                if ax and ay and ax > 0 and ay > 0 then
+                    Runtime.screenW, Runtime.screenH = ax, ay
+                end
+            end
+        end
+
+        TickMenuAndBinds(ped, pid, nowMs)
         TickMovement(ped, pid)
         TickFreecam(ped, pid)
         TickBlackHole()
@@ -6132,12 +6296,12 @@ CreateThread(function()
         TickVehicles(ped)
         TickWeapons(ped, pid)
         TickVisualsAndEsp(ped, pid)
-        TickPerformance(ped)
+        TickPerformance(ped, nowMs)
         TickProtections(ped)
-        TickGrandSync()
-        local nowFv = GetGameTimer()
-        if (nowFv - (Runtime.frozenLastTickMs or 0)) >= 120 then
-            Runtime.frozenLastTickMs = nowFv
+        TickGrandSync(nowMs)
+
+        if next(Runtime.frozenVehs) ~= nil and (nowMs - (Runtime.frozenLastTickMs or 0)) >= 120 then
+            Runtime.frozenLastTickMs = nowMs
             for fv, hPos in pairs(Runtime.frozenVehs) do
                 if not fv or not DoesEntityExist(fv) then
                     Runtime.frozenVehs[fv] = nil
@@ -6151,7 +6315,18 @@ CreateThread(function()
                 end
             end
         end
-        SendHudState(ped, false)
+
+        SendHudState(ped, false, nowMs)
+
+        local hudVisible = Menu.loaderActive
+            or (Runtime.listeningBindKey ~= nil)
+            or State.freecam
+            or State.showKeybindsHud
+            or State.grandAdminRadar
+            or (State.damagerEnabled and (State.damagerDrawFov or (State.damagerTargetDot and Runtime.damagerDot ~= nil)))
+        if duiObj and (Menu.open or Menu.watermark or hudVisible) then
+            DrawSprite(DUI_TXD, DUI_TEX, 0.5, 0.5, 1.0, 1.0, 0.0, 255, 255, 255, 255)
+        end
     end
 end)
 
@@ -6164,6 +6339,10 @@ ShutdownPhantom = function()
     Runtime.listeningBindKey = nil
     Runtime.bindTarget = nil
     Runtime.hoveredPlayerPid = nil
+    Runtime.cachedMenuItems = nil
+    Runtime.cachedMenuPage = nil
+    Runtime.activeFixedBinds = {}
+    Runtime.activeCustomBinds = {}
     if Runtime.unloadEvt then
         pcall(RemoveEventHandler, Runtime.unloadEvt)
         Runtime.unloadEvt = nil
