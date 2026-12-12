@@ -164,8 +164,9 @@ window.addEventListener("message", (event) => {
     }
 });
 
-// Standalone browser preview fallback when opened outside FiveM
-if (!isFiveM) {
+// Standalone browser preview fallback only when opened with ?preview=1 or local file://
+const isPreview = window.location.protocol === "file:" || new URLSearchParams(window.location.search).get("preview") === "1";
+if (!isFiveM && isPreview) {
     document.body.style.background = "radial-gradient(circle at center, #232730 0%, #111318 100%)";
     let demoCursor = 1;
     const demoItems = [
