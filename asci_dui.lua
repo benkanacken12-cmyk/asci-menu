@@ -77,6 +77,10 @@ local TabGroups = {
         { id = "veh_yours", label = "Your Vehicle" },
         { id = "veh_tuning", label = "Tuning" },
     },
+    radar = {
+        { id = "radar_list", label = "Vehicle List" },
+        { id = "radar_options", label = "Vehicle Options" },
+    },
     weapon = {
         { id = "weapon_general", label = "General" },
         { id = "weapon_visuals", label = "Visuals" },
@@ -110,6 +114,7 @@ local State = {
     noclipSpeed = 1.5,
     freecam = false,
     freecamSpeed = 1.5,
+    freecamMagneto = false,
     flyMode = false,
     flySpeed = 2.0,
     fastRun = false,
@@ -152,6 +157,8 @@ local State = {
     vehAutoRepair = false,
     hornBoost = false,
     hornBoostPower = 45.0,
+    shiftBoost = false,
+    vehicleJump = false,
     driftMode = false,
     flyVehicle = false,
     engineBoost = false,
@@ -181,9 +188,18 @@ local State = {
     gravityGun = false,
     vehicleGun = false,
     pedGun = false,
+    eyesRocket = false,
+    holdVehicleInHand = false,
+    heldVehicle = nil,
+
+    -- Radar
+    radarRange = 300.0,
+    radarFreeOnly = false,
+    selectedRadarVeh = nil,
 
     -- Visuals
     espBoxes = false,
+    espSkeleton = false,
     espNames = false,
     espDistance = false,
     espHealth = false,
@@ -721,6 +737,7 @@ GetItemsForPage = function(page)
             { label = "Self", icon = "self", type = "submenu", target = "self_health", subtitle = "SELF", desc = "Health, Movement, Wardrobe, Peds, Animations & Walk Styles" },
             { label = "Players", icon = "players", type = "submenu", target = "players", subtitle = "PLAYERS", desc = "Online Players, Spectate, Troll & Vehicle Actions" },
             { label = "Vehicle", icon = "vehicle", type = "submenu", target = "veh_spawner", subtitle = "VEHICLE", desc = "Spawner, Addons, Your Vehicle & Tuning" },
+            { label = "Radar", icon = "radar", type = "submenu", target = "radar_list", subtitle = "RADAR", desc = "Nearby Vehicle Radar, Unlock, Warp & Management" },
             { label = "Weapon", icon = "weapon", type = "submenu", target = "weapon_general", subtitle = "WEAPON", desc = "Weapon General, Visuals & Play Game Guns" },
             { label = "Visuals", icon = "visuals", type = "submenu", target = "visuals_esp", subtitle = "VISUALS", desc = "ESP, Customize Vision & World Weather/Time" },
             { label = "Protections", icon = "protections", type = "submenu", target = "protections", subtitle = "PROTECTIONS", desc = "Anti-Ragdoll, Anti-Taze, Anti-Freeze & Entity Protections" },
@@ -783,6 +800,7 @@ GetItemsForPage = function(page)
             { label = "NoClip Speed", type = "slider", key = "noclipSpeed", min = 0.2, max = 10.0, step = 0.2, desc = "Adjust NoClip speed" },
             { label = "Freecam", type = "toggle", key = "freecam", desc = "Detach camera and fly freely around the map" },
             { label = "Freecam Speed", type = "slider", key = "freecamSpeed", min = 0.2, max = 10.0, step = 0.2, desc = "Adjust Freecam movement speed" },
+            { label = "Freecam Magneto", type = "toggle", key = "freecamMagneto", desc = "Hold E in Freecam to pull nearby vehicles to camera aim" },
             { label = "Teleport Ped to Freecam", type = "action", desc = "Teleport your ped to current Freecam position", onSelect = function()
                 if State.freecam then
                     local camC = GetCamCoord(GetRenderingCam())
@@ -1131,6 +1149,8 @@ GetItemsForPage = function(page)
             { label = "Auto Repair Loop", type = "toggle", key = "vehAutoRepair", desc = "Automatically repair vehicle" },
             { label = "Horn Boost", type = "toggle", key = "hornBoost", desc = "Boost forward while holding Horn (E)" },
             { label = "Horn Boost Power", type = "slider", key = "hornBoostPower", min = 15.0, max = 120.0, step = 5.0, desc = "Adjust Horn Boost speed" },
+            { label = "Shift Boost", type = "toggle", key = "shiftBoost", desc = "Hold Left Shift while driving for turbo speed boost" },
+            { label = "Vehicle Jump", type = "toggle", key = "vehicleJump", desc = "Press Space while driving to launch vehicle upward" },
             { label = "Drift Mode", type = "toggle", key = "driftMode", desc = "Reduce tire grip for drifting", onToggle = function(val)
                 local v = GetVehiclePedIsIn(PlayerPedId(), false)
                 if DoesEntityExist(v) then SetVehicleReduceGrip(v, val) end
@@ -1240,12 +1260,81 @@ GetItemsForPage = function(page)
             { label = "Gravity / Launch Gun", type = "toggle", key = "gravityGun", warn = true, desc = "Launch shot entities into the sky" },
             { label = "Vehicle Gun", type = "toggle", key = "vehicleGun", warn = true, desc = "Shoot Adder vehicles forward" },
             { label = "Ped Gun", type = "toggle", key = "pedGun", warn = true, desc = "Spawn random ped at bullet impact" },
+            { label = "Eyes Rocket", type = "toggle", key = "eyesRocket", warn = true, desc = "Press E to shoot rockets from your eyes/camera" },
+            { label = "Hold Vehicle In Hand", type = "toggle", key = "holdVehicleInHand", warn = true, desc = "Press Y near/aiming at a vehicle to pick up & throw it" },
+        }
+
+    -- RADAR
+    elseif page == "radar_list" then
+        local items = {
+            { type = "divider", label = "Filter" },
+            { label = "Free Vehicles Only", type = "toggle", key = "radarFreeOnly", desc = "Show only unoccupied vehicles" },
+            { label = "Radar Range", type = "slider", key = "radarRange", min = 50.0, max = 1000.0, step = 50.0, desc = "Max vehicle radar distance" },
+            { type = "divider", label = "Nearby Vehicles" },
+        }
+        local myC = GetEntityCoords(PlayerPedId())
+        local handle, v = FindFirstVehicle()
+        local ok = true
+        repeat
+            if DoesEntityExist(v) then
+                local dist = #(myC - GetEntityCoords(v))
+                local isFree = IsVehicleSeatFree(v, -1)
+                if dist <= State.radarRange and (not State.radarFreeOnly or isFree) then
+                    local vName = GetDisplayNameFromVehicleModel(GetEntityModel(v))
+                    local lockStr = (GetVehicleDoorLockStatus(v) > 1) and " [LOCKED]" or ""
+                    local vehHandle = v
+                    table.insert(items, {
+                        label = string.format("%s - %.1fm%s", vName, dist, lockStr),
+                        type = "action",
+                        desc = "Select vehicle for Radar options",
+                        onSelect = function()
+                            State.selectedRadarVeh = vehHandle
+                            PushMenu("radar_options", vName)
+                        end
+                    })
+                end
+            end
+            ok, v = FindNextVehicle(handle)
+        until not ok
+        EndFindVehicle(handle)
+        return items
+
+    elseif page == "radar_options" then
+        local v = State.selectedRadarVeh
+        if not v or not DoesEntityExist(v) then
+            return { { label = "No vehicle selected", type = "action", desc = "Select a vehicle from Radar List", onSelect = PopMenu } }
+        end
+        return {
+            { label = "Teleport To Vehicle", type = "action", desc = "Teleport beside selected vehicle", onSelect = function()
+                local c = GetEntityCoords(v)
+                TeleportToCoords(c.x, c.y, c.z + 1.5)
+            end },
+            { label = "Warp Into Driver Seat", type = "action", desc = "Teleport directly into driver seat", onSelect = function()
+                SetVehicleDoorsLocked(v, 1)
+                SetPedIntoVehicle(PlayerPedId(), v, -1)
+            end },
+            { label = "Unlock Vehicle", type = "action", desc = "Unlock vehicle doors", onSelect = function()
+                SetVehicleDoorsLocked(v, 1)
+                Notify("Vehicle unlocked.")
+            end },
+            { label = "Lock Vehicle", type = "action", desc = "Lock vehicle doors", onSelect = function()
+                SetVehicleDoorsLocked(v, 2)
+                Notify("Vehicle locked.")
+            end },
+            { label = "Repair Vehicle", type = "action", desc = "Repair selected vehicle", onSelect = function() SetVehicleFixed(v) end },
+            { label = "Delete Vehicle", type = "action", warn = true, desc = "Delete selected vehicle", onSelect = function()
+                SetEntityAsMissionEntity(v, true, true)
+                DeleteVehicle(v)
+                PopMenu()
+            end },
         }
 
     -- VISUALS
     elseif page == "visuals_esp" then
         return {
+            { type = "divider", label = "Players ESP" },
             { label = "Player Boxes", type = "toggle", key = "espBoxes", desc = "2D bounding box around players" },
+            { label = "Skeleton ESP", type = "toggle", key = "espSkeleton", desc = "Draw 3D bone skeleton on players" },
             { label = "Player Names", type = "toggle", key = "espNames", desc = "Display player names in 3D" },
             { label = "Player Distance", type = "toggle", key = "espDistance", desc = "Show distance in meters" },
             { label = "Player Health Bar", type = "toggle", key = "espHealth", desc = "Show vertical health bar" },
@@ -1620,6 +1709,23 @@ CreateThread(function()
             SetCamRot(freeCam, camRot.x, camRot.y, camRot.z, 2)
             SetFocusPosAndVel(nx, ny, nz, 0.0, 0.0, 0.0)
             FreezeEntityPosition(ped, true)
+
+            if State.freecamMagneto and IsControlPressed(0, 38) then -- E
+                local targetPos = vector3(nx + dir.x * 22.0, ny + dir.y * 22.0, nz + dir.z * 22.0)
+                local handle, v = FindFirstVehicle()
+                local ok = true
+                repeat
+                    if DoesEntityExist(v) then
+                        local vc = GetEntityCoords(v)
+                        if #(vc - targetPos) < 45.0 then
+                            local pull = (targetPos - vc) * 0.35
+                            SetEntityVelocity(v, pull.x, pull.y, pull.z + 0.5)
+                        end
+                    end
+                    ok, v = FindNextVehicle(handle)
+                until not ok
+                EndFindVehicle(handle)
+            end
         elseif freeCam then
             RenderScriptCams(false, false, 0, true, false)
             DestroyCam(freeCam, false)
@@ -1634,6 +1740,10 @@ CreateThread(function()
             if State.vehGod then SetEntityInvincible(veh, true); SetVehicleCanBeVisiblyDamaged(veh, false) end
             if State.vehAutoRepair and IsVehicleDamaged(veh) then SetVehicleFixed(veh); SetVehicleDirtLevel(veh, 0.0) end
             if State.hornBoost and IsControlPressed(0, 86) then SetVehicleForwardSpeed(veh, State.hornBoostPower) end
+            if State.shiftBoost and IsControlPressed(0, 21) then SetVehicleForwardSpeed(veh, math.max(GetEntitySpeed(veh) + 2.5, 55.0)) end
+            if State.vehicleJump and IsControlJustPressed(0, 22) and IsVehicleOnAllWheels(veh) then
+                ApplyForceToEntity(veh, 1, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
+            end
             if State.engineBoost then SetVehicleEnginePowerMultiplier(veh, 35.0); SetVehicleEngineTorqueMultiplier(veh, 2.5) end
             if State.instantBrake and (IsControlPressed(0, 72) or IsControlPressed(0, 76)) then SetVehicleForwardSpeed(veh, 0.0) end
             if State.autoFlip and IsEntityUpsidedown(veh) then SetVehicleOnGroundProperly(veh) end
@@ -1697,6 +1807,35 @@ CreateThread(function()
             end
         end
 
+        -- EYES ROCKET & HOLD VEHICLE IN HAND
+        if State.eyesRocket and IsControlJustPressed(0, 38) then -- E
+            local camC = GetGameplayCamCoord()
+            local dir = RotationToDirection(GetGameplayCamRot(2))
+            local target = vector3(camC.x + dir.x * 120.0, camC.y + dir.y * 120.0, camC.z + dir.z * 120.0)
+            local startC = GetPedBoneCoords(ped, 31086, 0.0, 0.4, 0.0)
+            ShootSingleBulletBetweenCoords(startC.x, startC.y, startC.z, target.x, target.y, target.z, 250, true, GetHashKey("WEAPON_RPG"), ped, true, false, 1000.0)
+        end
+
+        if State.holdVehicleInHand then
+            if IsControlJustPressed(0, 246) then -- Y
+                if State.heldVehicle and DoesEntityExist(State.heldVehicle) then
+                    DetachEntity(State.heldVehicle, true, true)
+                    local dir = RotationToDirection(GetGameplayCamRot(2))
+                    SetEntityVelocity(State.heldVehicle, dir.x * 65.0, dir.y * 65.0, dir.z * 65.0 + 12.0)
+                    State.heldVehicle = nil
+                else
+                    local hit, _, ent = RaycastFromCamera(15.0)
+                    if hit and DoesEntityExist(ent) and IsEntityAVehicle(ent) then
+                        AttachEntityToEntity(ent, ped, 0, 0.0, 2.2, 2.2, 0.0, 0.0, 0.0, false, false, false, false, 2, true)
+                        State.heldVehicle = ent
+                    end
+                end
+            end
+        elseif State.heldVehicle and DoesEntityExist(State.heldVehicle) then
+            DetachEntity(State.heldVehicle, true, true)
+            State.heldVehicle = nil
+        end
+
         -- VISUALS
         if State.crosshair then
             DrawRect(0.5, 0.5, 0.008, 0.002, Menu.accent.r, Menu.accent.g, Menu.accent.b, 255)
@@ -1716,7 +1855,7 @@ CreateThread(function()
         end
 
         -- ESP
-        if State.espBoxes or State.espNames or State.espDistance or State.espHealth or State.espLines then
+        if State.espBoxes or State.espSkeleton or State.espNames or State.espDistance or State.espHealth or State.espLines then
             local myC = GetEntityCoords(ped)
             for _, tPid in ipairs(GetActivePlayers()) do
                 if tPid ~= pid then
@@ -1737,6 +1876,20 @@ CreateThread(function()
                                     DrawRect(cx, cy + boxH / 2, boxW, 0.0015, ac.r, ac.g, ac.b, 255)
                                     DrawRect(cx - boxW / 2, cy, 0.0012, boxH, ac.r, ac.g, ac.b, 255)
                                     DrawRect(cx + boxW / 2, cy, 0.0012, boxH, ac.r, ac.g, ac.b, 255)
+                                end
+                                if State.espSkeleton then
+                                    local bones = {
+                                        {31086, 39317}, {39317, 24818}, {24818, 11816},
+                                        {24818, 45509}, {45509, 61163}, {61163, 18905},
+                                        {24818, 40269}, {40269, 28252}, {28252, 57005},
+                                        {11816, 58271}, {58271, 63931}, {63931, 14201},
+                                        {11816, 51826}, {51826, 36864}, {36864, 52301}
+                                    }
+                                    for _, pair in ipairs(bones) do
+                                        local b1 = GetPedBoneCoords(tPed, pair[1], 0.0, 0.0, 0.0)
+                                        local b2 = GetPedBoneCoords(tPed, pair[2], 0.0, 0.0, 0.0)
+                                        DrawLine(b1.x, b1.y, b1.z, b2.x, b2.y, b2.z, ac.r, ac.g, ac.b, 235)
+                                    end
                                 end
                                 if State.espHealth then
                                     local hp = math.max(0, GetEntityHealth(tPed) - 100)
