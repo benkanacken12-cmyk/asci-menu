@@ -6,11 +6,16 @@ if _G.__PhantomAsciStop then
 end
 
 local Running = true
-local DUI_URL = "https://benkanacken12-cmyk.github.io/asci-menu/?v=" .. tostring(GetGameTimer())
+local DUI_SEQ = (rawget(_G, "__PhantomDuiSeq") or 0) + 1
+_G.__PhantomDuiSeq = DUI_SEQ
+local DUI_TAG = tostring(GetGameTimer()) .. "_" .. tostring(DUI_SEQ)
+local DUI_URL = "https://benkanacken12-cmyk.github.io/asci-menu/?v=" .. DUI_TAG
+local DUI_TXD = "asci_dui_txd_" .. DUI_TAG
+local DUI_TEX = "asci_dui_tex_" .. DUI_TAG
 local duiObj = CreateDui(DUI_URL, 1920, 1080)
-local duiTxd = CreateRuntimeTxd("asci_dui_txd")
+local duiTxd = CreateRuntimeTxd(DUI_TXD)
 local duiHandle = GetDuiHandle(duiObj)
-CreateRuntimeTextureFromDuiHandle(duiTxd, "asci_dui_tex", duiHandle)
+CreateRuntimeTextureFromDuiHandle(duiTxd, DUI_TEX, duiHandle)
 
 -- Auto-loader thread starts below after helpers are defined
 --==============================================================================
@@ -3220,7 +3225,7 @@ CreateThread(function()
             or State.grandAdminRadar
             or (State.damagerEnabled and (State.damagerDrawFov or (State.damagerTargetDot and Runtime.damagerDot ~= nil)))
         if duiObj and (Menu.open or Menu.watermark or hudVisible) then
-            DrawSprite("asci_dui_txd", "asci_dui_tex", 0.5, 0.5, 1.0, 1.0, 0.0, 255, 255, 255, 255)
+            DrawSprite(DUI_TXD, DUI_TEX, 0.5, 0.5, 1.0, 1.0, 0.0, 255, 255, 255, 255)
         end
     end
 end)
@@ -4682,6 +4687,11 @@ CreateThread(function()
         { delay = 420, pct = 100, msg = "Ready — Opening Phantom" },
     }
     local mKey = Keybinds[Menu.keybindIndex] and Keybinds[Menu.keybindIndex].label or "F5"
+    local waitMs = 0
+    while Running and duiObj and type(IsDuiAvailable) == "function" and not IsDuiAvailable(duiObj) and waitMs < 4500 do
+        Wait(50)
+        waitMs = waitMs + 50
+    end
     Wait(220)
     for _, s in ipairs(steps) do
         if not Running or not Menu.loaderActive then break end
