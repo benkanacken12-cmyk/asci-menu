@@ -2183,10 +2183,10 @@ pcall(function()
 end)
 
 local function ResolveForceCarryPose()
-    if DoesAnimDictExist("anim@gangops@morgue@table@") then
+    if not Runtime.forceCarryFallbackNm and DoesAnimDictExist("anim@gangops@morgue@table@") then
         RequestAnimDict("anim@gangops@morgue@table@")
         if HasAnimDictLoaded("anim@gangops@morgue@table@") then
-            return "anim@gangops@morgue@table@", "body_search", 0.04, 0.36, 0.24
+            return "anim@gangops@morgue@table@", "ko_front", 0.04, 0.36, 0.22
         end
     end
     return "nm", "firemans_carry", 0.20, 0.25, 0.30
@@ -2204,19 +2204,26 @@ local function ApplyForceCarryAttach(me, tPed, cDict, cAnim, ox, oy, oz)
         end
     end
 
+    local wasAttached = IsEntityAttachedToEntity(tPed, me)
+    if not wasAttached or Runtime.forceCarryPoseKey ~= cDict then
+        Runtime.forceCarryPoseKey = cDict
+        Runtime.forceCarryPoseTrySince = GetGameTimer()
+        pcall(DetachEntity, tPed, true, false)
+        pcall(ClearPedTasksImmediately, tPed)
+        AttachEntityToEntity(tPed, me, 0, ox, oy, oz, 0.0, 0.0, 90.0, false, false, false, false, 2, false)
+    end
+
+    pcall(SetEntityCollision, tPed, false, false)
     if DoesAnimDictExist(cDict) then
         if not HasAnimDictLoaded(cDict) then
             RequestAnimDict(cDict)
         elseif not IsEntityPlayingAnim(tPed, cDict, cAnim, 3) then
-            TaskPlayAnim(tPed, cDict, cAnim, 8.0, -8.0, -1, 1, 0, false, false, false)
+            if cDict == "anim@gangops@morgue@table@" and Runtime.forceCarryPoseTrySince and (GetGameTimer() - Runtime.forceCarryPoseTrySince) > 550 then
+                Runtime.forceCarryFallbackNm = true
+            else
+                TaskPlayAnim(tPed, cDict, cAnim, 8.0, -8.0, -1, 1, 0, false, false, false)
+            end
         end
-    end
-
-    pcall(SetEntityCollision, tPed, false, false)
-    if Runtime.forceCarryPoseKey ~= cDict or not IsEntityAttachedToEntity(tPed, me) then
-        Runtime.forceCarryPoseKey = cDict
-        pcall(DetachEntity, tPed, true, false)
-        AttachEntityToEntity(tPed, me, 0, ox, oy, oz, 0.0, 0.0, 90.0, false, false, false, true, 2, true)
     end
 end
 
@@ -2225,6 +2232,8 @@ local function StopForceCarry(clearMeAnim)
     Runtime.forceCarryPed = 0
     Runtime.forceCarryPid = nil
     Runtime.forceCarryPoseKey = nil
+    Runtime.forceCarryPoseTrySince = nil
+    Runtime.forceCarryFallbackNm = false
     if tp and tp ~= 0 and DoesEntityExist(tp) then
         pcall(DetachEntity, tp, true, false)
         pcall(SetEntityCollision, tp, true, true)
@@ -2352,7 +2361,13 @@ local function RunCarryLaunch(tPed)
                 carryVehOrigPos = GetEntityCoords(carryVeh)
                 FreezeEntityPosition(me, false)
                 SetPedIntoVehicle(me, carryVeh, -1)
-                Wait(85)
+                local sitDl = GetGameTimer() + 280
+                while Running and DoesEntityExist(carryVeh) and GetGameTimer() < sitDl do
+                    NetworkRequestControlOfEntity(carryVeh)
+                    if GetPedInVehicleSeat(carryVeh, -1) == me and NetworkHasControlOfEntity(carryVeh) then break end
+                    Wait(10)
+                end
+                Wait(80)
                 pcall(SetEntityAsMissionEntity, carryVeh, true, true)
                 if type(VehToNet) == "function" then
                     local okN, nid = pcall(VehToNet, carryVeh)
@@ -2360,12 +2375,6 @@ local function RunCarryLaunch(tPed)
                         pcall(SetNetworkIdExistsOnAllMachines, nid, true)
                         pcall(SetNetworkIdCanMigrate, nid, true)
                     end
-                end
-                local ctrlDl = GetGameTimer() + 120
-                NetworkRequestControlOfEntity(carryVeh)
-                while Running and not NetworkHasControlOfEntity(carryVeh) and GetGameTimer() < ctrlDl do
-                    NetworkRequestControlOfEntity(carryVeh)
-                    Wait(0)
                 end
                 ClearPedTasksImmediately(me)
                 pcall(SetEntityAlpha, carryVeh, 0, false)
@@ -2375,19 +2384,16 @@ local function RunCarryLaunch(tPed)
             end
             if not Running or not DoesEntityExist(tPed) then return end
 
-            -- Step 3: Place invisible elevator under target, stun once so victim stays on roof, scoop onto arms
+            -- Step 3: Sample live target coords AFTER claiming vehicle, start visual Carry without ragdolling tPed
             local tc = GetEntityCoords(tPed)
-            local standZ = tc.z
+            local baseX, baseY, standZ = tc.x, tc.y, tc.z
             local tHead = GetEntityHeading(tPed)
             local roofH = 0.78
             if carryVeh and DoesEntityExist(carryVeh) then
                 local _, maxDim = GetModelDimensions(GetEntityModel(carryVeh))
                 roofH = (maxDim and maxDim.z and maxDim.z > 0.2) and maxDim.z or 0.78
-                pcall(SetEntityCollision, carryVeh, true, true)
-                pcall(SetEntityRotation, carryVeh, 0.0, 0.0, tHead, 2, true)
-                SetEntityCoordsNoOffset(carryVeh, tc.x, tc.y, (standZ - 0.94) - roofH, false, false, false)
-                SetEntityVelocity(carryVeh, 0.0, 0.0, 0.0)
             end
+            local impactZ = (standZ - 0.95) - roofH
 
             local cDict, cAnim, ox, oy, oz = ResolveForceCarryPose()
             if DoesAnimDictExist("anim@heists@box_carry@") then RequestAnimDict("anim@heists@box_carry@") end
@@ -2397,44 +2403,61 @@ local function RunCarryLaunch(tPed)
             FreezeEntityPosition(me, true)
             SetEntityCollision(me, false, false)
             SetEntityHeading(me, tHead)
-            SetEntityCoordsNoOffset(me, tc.x, tc.y, standZ, false, false, false)
+            SetEntityCoordsNoOffset(me, baseX, baseY, standZ, false, false, false)
 
-            -- Single StunGun head hit (dmg=1) before attach so victim ragdolls directly onto the rising roof
-            pcall(DetachEntity, tPed, true, false)
-            pcall(SetEntityCollision, tPed, true, true)
-            FireDamagerAtPed(tPed, nil, me, 1, true)
-
-            local catchDl = GetGameTimer() + 95
-            while Running and DoesEntityExist(tPed) and GetGameTimer() < catchDl do
-                tc = GetEntityCoords(tPed)
-                if carryVeh and DoesEntityExist(carryVeh) then
-                    NetworkRequestControlOfEntity(carryVeh)
-                    pcall(SetEntityRotation, carryVeh, 0.0, 0.0, tHead, 2, true)
-                    SetEntityCoordsNoOffset(carryVeh, tc.x, tc.y, (math.min(tc.z - 0.28, standZ - 0.94)) - roofH, false, false, false)
-                    SetEntityVelocity(carryVeh, 0.0, 0.0, 0.0)
-                end
-                SetEntityCoordsNoOffset(me, tc.x, tc.y, math.max(tc.z, standZ), false, false, false)
-                Wait(0)
-            end
-            if not Running or not DoesEntityExist(tPed) then return end
-
-            -- Attach visually across carrier's front arms ("Carry")
-            ApplyForceCarryAttach(me, tPed, cDict, cAnim, ox, oy, oz)
             Runtime.forceCarryPed = tPed
-            Wait(130)
+            Runtime.forceCarryFallbackNm = false
+            ApplyForceCarryAttach(me, tPed, cDict, cAnim, ox, oy, oz)
 
-            -- Step 4: Continuous Carry + Rise High ("Hoch TP", +100m swept roof climb)
-            local baseX, baseY = tc.x, tc.y
-            local startMeZ = math.max(tc.z, standZ)
-            local startRoofZ = math.min(tc.z - 0.28, standZ - 0.92)
+            -- Approach carryVeh invisibly below ground (collision=false) up to impactZ before engaging solid lift
+            if carryVeh and DoesEntityExist(carryVeh) then
+                local startVehZ = math.max(standZ - 20.0, -45.0)
+                local vehZ = startVehZ
+                pcall(SetEntityCollision, carryVeh, false, true)
+                pcall(SetEntityRotation, carryVeh, 0.0, 0.0, tHead, 2, true)
+                SetEntityCoordsNoOffset(carryVeh, baseX, baseY, vehZ, false, false, false)
+                SetEntityVelocity(carryVeh, 0.0, 0.0, 98.0)
+
+                local appDl = GetGameTimer() + 450
+                while Running and DoesEntityExist(carryVeh) and DoesEntityExist(tPed) and vehZ < (impactZ - 1.2) and GetGameTimer() < appDl do
+                    NetworkRequestControlOfEntity(carryVeh)
+                    local dt = Clamp(GetFrameTime(), 0.004, 0.06)
+                    vehZ = math.min(impactZ - 1.0, vehZ + 98.0 * dt)
+                    cDict, cAnim, ox, oy, oz = ResolveForceCarryPose()
+                    ApplyForceCarryAttach(me, tPed, cDict, cAnim, ox, oy, oz)
+                    pcall(SetEntityAlpha, carryVeh, 0, false)
+                    pcall(SetEntityCollision, carryVeh, false, true)
+                    pcall(SetEntityRotation, carryVeh, 0.0, 0.0, tHead, 2, true)
+                    SetEntityCoordsNoOffset(carryVeh, baseX, baseY, vehZ, false, false, false)
+                    ActivatePhysics(carryVeh)
+                    SetEntityVelocity(carryVeh, 0.0, 0.0, 98.0)
+                    Wait(0)
+                end
+
+                if Running and DoesEntityExist(carryVeh) then
+                    PrepVehiclePhysics(carryVeh)
+                    pcall(SetEntityAlpha, carryVeh, 0, false)
+                    pcall(SetEntityNoCollisionEntity, carryVeh, me, false)
+                    pcall(SetEntityNoCollisionEntity, me, carryVeh, false)
+                    pcall(SetEntityCollision, carryVeh, true, true)
+                    pcall(SetEntityRotation, carryVeh, 0.0, 0.0, tHead, 2, true)
+                    SetEntityCoordsNoOffset(carryVeh, baseX, baseY, impactZ, true, true, true)
+                    SetEntityVelocity(carryVeh, 0.0, 0.0, 105.0)
+                    pcall(ApplyForceToEntity, carryVeh, 1, 0.0, 0.0, 65.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
+                end
+            else
+                Wait(140)
+            end
+
+            -- Step 4: Carry + Rise High ("Hoch TP", +100m) together on both screens
             local curLift = 0.0
             local targetLift = 100.0
-            local maxDl = GetGameTimer() + 2400
+            local maxDl = GetGameTimer() + 2300
             while Running and DoesEntityExist(tPed) and curLift < targetLift and GetGameTimer() < maxDl do
                 local dt = Clamp(GetFrameTime(), 0.004, 0.05)
-                local stepZ = Clamp(dt * 58.0, 0.28, 0.78)
+                local stepZ = Clamp(dt * 62.0, 0.30, 0.80)
                 curLift = math.min(targetLift, curLift + stepZ)
-                local curZ = startMeZ + curLift
+                local curZ = standZ + curLift
 
                 cDict, cAnim, ox, oy, oz = ResolveForceCarryPose()
                 SyncGrandPositionAc()
@@ -2450,22 +2473,24 @@ local function RunCarryLaunch(tPed)
                     pcall(SetEntityAlpha, carryVeh, 0, false)
                     pcall(SetEntityNoCollisionEntity, carryVeh, me, false)
                     pcall(SetEntityNoCollisionEntity, me, carryVeh, false)
+                    pcall(SetEntityCollision, carryVeh, true, true)
                     pcall(SetEntityRotation, carryVeh, 0.0, 0.0, tHead, 2, true)
-                    SetEntityCoordsNoOffset(carryVeh, baseX, baseY, (startRoofZ + curLift) - roofH, false, false, false)
-                    SetEntityVelocity(carryVeh, 0.0, 0.0, 56.0)
+                    SetEntityCoordsNoOffset(carryVeh, baseX, baseY, impactZ + curLift, false, false, false)
+                    SetEntityVelocity(carryVeh, 0.0, 0.0, 102.0)
+                    pcall(ApplyForceToEntity, carryVeh, 1, 0.0, 0.0, 45.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
                 end
                 Wait(0)
             end
 
-            -- Step 5: Upward fling + Entcarry at +100m
+            -- Step 5: Peak upward fling + Entcarry at +100m
             if carryVeh and DoesEntityExist(carryVeh) and Running then
-                local peakRoofZ = startRoofZ + curLift
+                local peakVehZ = impactZ + curLift
                 for _ = 1, 10 do
                     if not Running or not DoesEntityExist(carryVeh) then break end
                     NetworkRequestControlOfEntity(carryVeh)
                     pcall(SetEntityRotation, carryVeh, 0.0, 0.0, tHead, 2, true)
-                    SetEntityCoordsNoOffset(carryVeh, baseX, baseY, (peakRoofZ + 0.15) - roofH, true, true, true)
-                    SetEntityVelocity(carryVeh, 0.0, 0.0, 95.0)
+                    SetEntityCoordsNoOffset(carryVeh, baseX, baseY, peakVehZ, true, true, true)
+                    SetEntityVelocity(carryVeh, 0.0, 0.0, 105.0)
                     pcall(ApplyForceToEntity, carryVeh, 1, 0.0, 0.0, 65.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
                     Wait(0)
                 end
