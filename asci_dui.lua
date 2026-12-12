@@ -112,6 +112,7 @@ local TabGroups = {
     },
     settings = {
         { id = "settings_main", label = "Main" },
+        { id = "settings_fps", label = "FPS" },
         { id = "settings_binds", label = "Binds" },
         { id = "settings_configs", label = "Configs" },
         { id = "settings_teleports", label = "Teleports" },
@@ -263,6 +264,16 @@ local State = {
     forceRadar = false,
     streamerMode = false,
 
+    -- FPS / Performance
+    fpsBoostLod = false,
+    fpsLodScale = 0.45,
+    fpsNoShadows = false,
+    fpsNoDecals = false,
+    fpsReduceTraffic = false,
+    fpsDensityMult = 0.15,
+    fpsNoWeatherFx = false,
+    fpsAutoClearFx = false,
+
     -- Search & Internal
     searchQuery = "",
     rainbowHue = 0.0,
@@ -336,7 +347,7 @@ local FreecamModes = {
     "Multi Car Shoot (10x)",
     "Car Magnet",
     "Magnet Player",
-    "Player Launch (Carry)",
+    "Car Launch (100m)",
     "Ram Player (Homing)",
     "Car on Head (Stack)",
     "Blow All Vehicles",
@@ -952,11 +963,9 @@ local Runtime = {
     grandLastSyncMs = 0,
     grandLastMask = -1,
     customCam = nil,
-    forceCarryPed = 0,
-    forceCarryPid = nil,
-    carryLaunchBusy = false,
-    grandCarrying = false,
-    carryStateEvt = nil,
+    fpsLastShadowMs = 0,
+    fpsLastClearMs = 0,
+    fpsShadowsOff = false,
 }
 
 local function SyncGrandPositionAc()
@@ -1774,6 +1783,16 @@ local function SaveConfig()
     SetResourceKvpInt("asci_show_binds_hud", State.showKeybindsHud and 1 or 0)
     SetResourceKvp("asci_feature_binds", json.encode(State.binds))
     SetResourceKvp("asci_custom_binds", json.encode(State.customBinds))
+    SetResourceKvp("asci_fps_cfg", json.encode({
+        fpsBoostLod = State.fpsBoostLod == true,
+        fpsLodScale = State.fpsLodScale or 0.45,
+        fpsNoShadows = State.fpsNoShadows == true,
+        fpsNoDecals = State.fpsNoDecals == true,
+        fpsReduceTraffic = State.fpsReduceTraffic == true,
+        fpsDensityMult = State.fpsDensityMult or 0.15,
+        fpsNoWeatherFx = State.fpsNoWeatherFx == true,
+        fpsAutoClearFx = State.fpsAutoClearFx == true,
+    }))
     Notify("Config & keybinds saved.")
 end
 
@@ -1814,6 +1833,24 @@ local function LoadConfig()
                     State.customBinds[id] = { id = id, label = cb.label, page = cb.page, itemKey = cb.itemKey, code = cb.code }
                 end
             end
+        end
+    end
+    local rawFps = GetResourceKvpString("asci_fps_cfg")
+    if rawFps and rawFps ~= "" then
+        local ok, decoded = pcall(json.decode, rawFps)
+        if ok and type(decoded) == "table" then
+            if type(decoded.fpsBoostLod) == "boolean" then State.fpsBoostLod = decoded.fpsBoostLod end
+            if type(decoded.fpsLodScale) == "number" then
+                State.fpsLodScale = math.max(0.25, math.min(1.0, decoded.fpsLodScale))
+            end
+            if type(decoded.fpsNoShadows) == "boolean" then State.fpsNoShadows = decoded.fpsNoShadows end
+            if type(decoded.fpsNoDecals) == "boolean" then State.fpsNoDecals = decoded.fpsNoDecals end
+            if type(decoded.fpsReduceTraffic) == "boolean" then State.fpsReduceTraffic = decoded.fpsReduceTraffic end
+            if type(decoded.fpsDensityMult) == "number" then
+                State.fpsDensityMult = math.max(0.0, math.min(1.0, decoded.fpsDensityMult))
+            end
+            if type(decoded.fpsNoWeatherFx) == "boolean" then State.fpsNoWeatherFx = decoded.fpsNoWeatherFx end
+            if type(decoded.fpsAutoClearFx) == "boolean" then State.fpsAutoClearFx = decoded.fpsAutoClearFx end
         end
     end
 end
@@ -2176,158 +2213,87 @@ local function EjectOccupantsWithTaser(veh)
     return true
 end
 
-pcall(function()
-    Runtime.carryStateEvt = AddEventHandler("__ph_carry_state", function(active)
-        Runtime.grandCarrying = (active == true)
-    end)
-end)
+local function ApplyShadowBoost(disable)
+    if disable then
+        pcall(RopeDrawShadowEnabled, false)
+        pcall(CascadeShadowsClearShadowSampleType)
+        pcall(CascadeShadowsSetAircraftMode, false)
+        pcall(CascadeShadowsEnableEntityTracker, false)
+        pcall(CascadeShadowsSetDynamicDepthMode, false)
+        pcall(CascadeShadowsSetEntityTrackerScale, 0.0)
+        pcall(CascadeShadowsSetDynamicDepthValue, 0.0)
+        Runtime.fpsShadowsOff = true
+    elseif Runtime.fpsShadowsOff then
+        pcall(RopeDrawShadowEnabled, true)
+        pcall(CascadeShadowsInitSession)
+        pcall(CascadeShadowsEnableEntityTracker, true)
+        pcall(CascadeShadowsSetDynamicDepthMode, true)
+        Runtime.fpsShadowsOff = false
+    end
+end
 
-local function ResolveForceCarryPose()
-    if not Runtime.forceCarryFallbackNm and DoesAnimDictExist("anim@gangops@morgue@table@") then
-        RequestAnimDict("anim@gangops@morgue@table@")
-        if HasAnimDictLoaded("anim@gangops@morgue@table@") then
-            return "anim@gangops@morgue@table@", "ko_front", 0.04, 0.36, 0.22
+local function ResetFpsSettings()
+    State.fpsBoostLod = false
+    State.fpsLodScale = 0.45
+    State.fpsNoShadows = false
+    State.fpsNoDecals = false
+    State.fpsReduceTraffic = false
+    State.fpsDensityMult = 0.15
+    State.fpsNoWeatherFx = false
+    State.fpsAutoClearFx = false
+    ApplyShadowBoost(false)
+    pcall(SetRainLevel, -1.0)
+end
+
+local function TickPerformance(ped)
+    if State.fpsBoostLod then
+        pcall(OverrideLodscaleThisFrame, State.fpsLodScale or 0.45)
+    end
+    if State.fpsNoDecals then
+        pcall(SetDisableDecalRenderingThisFrame)
+    end
+    if State.fpsReduceTraffic then
+        local dm = State.fpsDensityMult or 0.15
+        pcall(SetPedDensityMultiplierThisFrame, dm)
+        pcall(SetScenarioPedDensityMultiplierThisFrame, dm, dm)
+        pcall(SetVehicleDensityMultiplierThisFrame, dm)
+        pcall(SetParkedVehicleDensityMultiplierThisFrame, dm)
+        pcall(SetRandomVehicleDensityMultiplierThisFrame, dm)
+    end
+    if State.fpsNoWeatherFx then
+        pcall(SetRainLevel, 0.0)
+        pcall(SetWind, 0.0)
+        pcall(SetWindSpeed, 0.0)
+    end
+
+    local now = GetGameTimer()
+    if (now - (Runtime.fpsLastShadowMs or 0)) >= 1500 then
+        Runtime.fpsLastShadowMs = now
+        if State.fpsNoShadows then
+            ApplyShadowBoost(true)
+        elseif Runtime.fpsShadowsOff then
+            ApplyShadowBoost(false)
         end
     end
-    return "nm", "firemans_carry", 0.20, 0.25, 0.30
-end
-
-local function ApplyForceCarryAttach(me, tPed, cDict, cAnim, ox, oy, oz)
-    if not me or me == 0 or not DoesEntityExist(me) then return end
-    if not tPed or tPed == 0 or not DoesEntityExist(tPed) then return end
-
-    if DoesAnimDictExist("anim@heists@box_carry@") then
-        if not HasAnimDictLoaded("anim@heists@box_carry@") then
-            RequestAnimDict("anim@heists@box_carry@")
-        elseif not IsEntityPlayingAnim(me, "anim@heists@box_carry@", "idle", 3) then
-            TaskPlayAnim(me, "anim@heists@box_carry@", "idle", 8.0, -8.0, -1, 49, 0, false, false, false)
-        end
-    end
-
-    local wasAttached = IsEntityAttachedToEntity(tPed, me)
-    if not wasAttached or Runtime.forceCarryPoseKey ~= cDict then
-        Runtime.forceCarryPoseKey = cDict
-        Runtime.forceCarryPoseTrySince = GetGameTimer()
-        pcall(DetachEntity, tPed, true, false)
-        pcall(ClearPedTasksImmediately, tPed)
-        AttachEntityToEntity(tPed, me, 0, ox, oy, oz, 0.0, 0.0, 90.0, false, false, false, false, 2, false)
-    end
-
-    pcall(SetEntityCollision, tPed, false, false)
-    if DoesAnimDictExist(cDict) then
-        if not HasAnimDictLoaded(cDict) then
-            RequestAnimDict(cDict)
-        elseif not IsEntityPlayingAnim(tPed, cDict, cAnim, 3) then
-            if cDict == "anim@gangops@morgue@table@" and Runtime.forceCarryPoseTrySince and (GetGameTimer() - Runtime.forceCarryPoseTrySince) > 550 then
-                Runtime.forceCarryFallbackNm = true
-            else
-                TaskPlayAnim(tPed, cDict, cAnim, 8.0, -8.0, -1, 1, 0, false, false, false)
-            end
-        end
+    if State.fpsAutoClearFx and (now - (Runtime.fpsLastClearMs or 0)) >= 3000 then
+        Runtime.fpsLastClearMs = now
+        local c = GetEntityCoords(ped)
+        pcall(ClearAllBrokenGlass)
+        pcall(RemoveParticleFxInRange, c.x, c.y, c.z, 60.0)
     end
 end
 
-local function StopForceCarry(clearMeAnim)
-    local tp = Runtime.forceCarryPed
-    Runtime.forceCarryPed = 0
-    Runtime.forceCarryPid = nil
-    Runtime.forceCarryPoseKey = nil
-    Runtime.forceCarryPoseTrySince = nil
-    Runtime.forceCarryFallbackNm = false
-    if tp and tp ~= 0 and DoesEntityExist(tp) then
-        pcall(DetachEntity, tp, true, false)
-        pcall(SetEntityCollision, tp, true, true)
-        pcall(ClearPedTasksImmediately, tp)
-    end
-    local me = PlayerPedId()
-    if me and me ~= 0 and DoesEntityExist(me) then
-        if IsEntityAttached(me) then pcall(DetachEntity, me, true, false) end
-        if clearMeAnim ~= false then
-            pcall(ClearPedTasksImmediately, me)
-        end
-    end
-end
-
-local function CancelGrandCarryRemote()
-    local st = rawget(_G, "__fx_phantom_cpp_ac")
-    if st then st.internalEval = true end
-    pcall(TriggerEvent, "ragemp:eval", [====[/*__PH_SAFE__*/(function(){try{var g=globalThis;if(g.carry_player_now){g.carry_player_now=false;g.cant_sprint=false;if(typeof g.HintClose==="function")g.HintClose();if(g.mp&&g.mp.events)g.mp.events.callRemote("Server_CancelCarryPlayer");}if(g.isLocalPlayerHasActiveFollowTarget){g.isLocalPlayerHasActiveFollowTarget=false;if(g.mp&&g.mp.events)g.mp.events.callRemote("Server_StopFollowByPoliceman");}if(typeof g.UpdatePositionAC==="function")g.UpdatePositionAC();}catch(_){}})();]====])
-    if st then st.internalEval = false end
-end
-
-local function RequestGrandArmCarry(pid)
-    if not pid or not NetworkIsPlayerActive(pid) then return end
-    local sid = GetPlayerServerId(pid)
-    local st = rawget(_G, "__fx_phantom_cpp_ac")
-    if st then st.internalEval = true end
-    pcall(TriggerEvent, "ragemp:eval", string.format(
-        '/*__PH_SAFE__*/(function(){try{var g=globalThis;if(g.mp&&g.mp.events&&g.mp.players&&typeof g.mp.players.atRemoteId==="function"){var tp=g.mp.players.atRemoteId(%d);if(tp)g.mp.events.callRemote("ServerAction","interact_carry_player",tp);}}catch(_){}})();',
-        tonumber(sid) or 0
-    ))
-    if st then st.internalEval = false end
-    Notify("Sent Grand RP arm carry prompt.")
-end
-
-local function TickForceCarry(ped)
-    if Runtime.carryLaunchBusy or Runtime.forceCarryPed == 0 then return end
-    local tp = Runtime.forceCarryPed
-    if not DoesEntityExist(tp) or IsEntityDead(ped) or IsPedInAnyVehicle(ped, false)
-        or (Runtime.forceCarryPid and not NetworkIsPlayerActive(Runtime.forceCarryPid)) then
-        StopForceCarry(true)
-        return
-    end
-    local cDict, cAnim, ox, oy, oz = ResolveForceCarryPose()
-    ApplyForceCarryAttach(ped, tp, cDict, cAnim, ox, oy, oz)
-end
-
-local function RunCarryLaunch(tPed, camFwd)
-    if not tPed or tPed == 0 or not DoesEntityExist(tPed) then return end
-    if Runtime.fcBusy or Runtime.carryLaunchBusy then return end
+local function LaunchTargetWithCar(tPed, camFwd)
+    if not tPed or tPed == 0 or not DoesEntityExist(tPed) or Runtime.fcBusy then return end
     Runtime.fcBusy = true
-    Runtime.carryLaunchBusy = true
     CreateThread(function()
         local me = PlayerPedId()
         local origPos = GetEntityCoords(me)
         local origHead = GetEntityHeading(me)
         local origVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
-        local carryVeh = nil
+        local v = nil
         local ok, err = pcall(function()
-            -- Step 0: Native Grand RP Carry active -> true synced Sky-Drop (Carry -> +320m -> CancelCarryPlayer)
-            Runtime.grandCarrying = false
-            do
-                local st = rawget(_G, "__fx_phantom_cpp_ac")
-                if st then st.internalEval = true end
-                pcall(TriggerEvent, "ragemp:eval", "/*__PH_SAFE__*/try{if(typeof emit==='function')emit('__ph_carry_state',!!globalThis.carry_player_now);}catch(_){}")
-                if st then st.internalEval = false end
-            end
-            Wait(0)
-
-            if Runtime.grandCarrying then
-                SyncGrandPositionAc()
-                FreezeEntityPosition(me, true)
-                SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z + 320.0, false, false, false)
-                SetEntityVelocity(me, 0.0, 0.0, 0.0)
-                SyncGrandPositionAc()
-                Wait(260)
-                CancelGrandCarryRemote()
-                Wait(90)
-                StopForceCarry(true)
-                SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z, false, false, false)
-                SetEntityVelocity(me, 0.0, 0.0, 0.0)
-                FreezeEntityPosition(me, (State.freecam or State.noclip) == true)
-                SyncGrandPositionAc()
-                Notify("Carry Sky-Drop executed (synced).")
-                return
-            end
-
-            -- Release any local attach so OneSync target coords & velocity stay live for homing
-            if Runtime.forceCarryPed ~= 0 then
-                StopForceCarry(true)
-                Wait(35)
-            end
-            if not Running or not DoesEntityExist(tPed) then return end
-
-            -- Step 1: Eject target from vehicle if seated
+            -- Eject target out of vehicle via 1-shot Taser first if seated
             if IsPedInAnyVehicle(tPed, false) then
                 local tv = GetVehiclePedIsIn(tPed, false)
                 if tv and tv ~= 0 and DoesEntityExist(tv) then
@@ -2340,7 +2306,6 @@ local function RunCarryLaunch(tPed, camFwd)
             end
             if not Running or not DoesEntityExist(tPed) then return end
 
-            -- Step 2: Claim an unoccupied world vehicle and restore carrier cleanly so target coords stay live
             local tVehNow = IsPedInAnyVehicle(tPed, false) and GetVehiclePedIsIn(tPed, false) or 0
             local tc0 = GetEntityCoords(tPed)
             local searchRange = math.max(State.freecamRange or 150.0, 280.0)
@@ -2348,38 +2313,38 @@ local function RunCarryLaunch(tPed, camFwd)
             if #cands == 0 then cands = FindNearbyVehiclesSorted(origPos, searchRange, 8, origVeh) end
             for _, cand in ipairs(cands) do
                 if cand ~= tVehNow and DoesEntityExist(cand) and IsVehicleSeatFree(cand, -1) then
-                    carryVeh = cand
+                    v = cand
                     break
                 end
             end
-            if not carryVeh or not DoesEntityExist(carryVeh) then
-                Notify("No free vehicle nearby for Launch.")
+            if not v or not DoesEntityExist(v) then
+                Notify("No free vehicle found nearby.")
                 return
             end
 
-            pcall(SetVehicleDoorsLocked, carryVeh, 1)
-            if type(SetVehicleDoorsLockedForAllPlayers) == "function" then pcall(SetVehicleDoorsLockedForAllPlayers, carryVeh, false) end
-            if type(SetVehicleDoorsLockedForPlayer) == "function" then pcall(SetVehicleDoorsLockedForPlayer, carryVeh, PlayerId(), false) end
+            pcall(SetVehicleDoorsLocked, v, 1)
+            if type(SetVehicleDoorsLockedForAllPlayers) == "function" then pcall(SetVehicleDoorsLockedForAllPlayers, v, false) end
+            if type(SetVehicleDoorsLockedForPlayer) == "function" then pcall(SetVehicleDoorsLockedForPlayer, v, PlayerId(), false) end
 
             FreezeEntityPosition(me, false)
-            SetPedIntoVehicle(me, carryVeh, -1)
+            SetPedIntoVehicle(me, v, -1)
             local sitDl = GetGameTimer() + 280
-            while Running and DoesEntityExist(carryVeh) and GetGameTimer() < sitDl do
-                NetworkRequestControlOfEntity(carryVeh)
-                if GetPedInVehicleSeat(carryVeh, -1) == me and NetworkHasControlOfEntity(carryVeh) then break end
+            while Running and DoesEntityExist(v) and GetGameTimer() < sitDl do
+                NetworkRequestControlOfEntity(v)
+                if GetPedInVehicleSeat(v, -1) == me and NetworkHasControlOfEntity(v) then break end
                 Wait(10)
             end
             Wait(80)
-            pcall(SetEntityAsMissionEntity, carryVeh, true, true)
+            pcall(SetEntityAsMissionEntity, v, true, true)
             if type(VehToNet) == "function" then
-                local okN, nid = pcall(VehToNet, carryVeh)
+                local okN, nid = pcall(VehToNet, v)
                 if okN and nid and nid ~= 0 then
                     pcall(SetNetworkIdExistsOnAllMachines, nid, true)
                     pcall(SetNetworkIdCanMigrate, nid, true)
                 end
             end
             ClearPedTasksImmediately(me)
-            if origVeh ~= 0 and origVeh ~= carryVeh and DoesEntityExist(origVeh) and IsVehicleSeatFree(origVeh, -1) and not State.freecam then
+            if origVeh ~= 0 and origVeh ~= v and DoesEntityExist(origVeh) and IsVehicleSeatFree(origVeh, -1) and not State.freecam then
                 SetPedIntoVehicle(me, origVeh, -1)
             else
                 SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z, false, false, false)
@@ -2389,9 +2354,9 @@ local function RunCarryLaunch(tPed, camFwd)
             end
             SyncGrandPositionAc()
 
-            if not Running or not DoesEntityExist(carryVeh) or not DoesEntityExist(tPed) then return end
+            if not Running or not DoesEntityExist(v) or not DoesEntityExist(tPed) then return end
 
-            -- Step 3: Spawn claimed vehicle 100m away in open air so Grand RP loads/syncs it cleanly
+            -- Spawn claimed car 100m away in open air so Grand RP loads/syncs cleanly
             tc0 = GetEntityCoords(tPed)
             local rawDir = camFwd
             if not rawDir then
@@ -2405,87 +2370,79 @@ local function RunCarryLaunch(tPed, camFwd)
 
             local startPos = vector3(tc0.x - hd.x * 100.0, tc0.y - hd.y * 100.0, tc0.z + 6.0)
             RequestCollisionAtCoord(startPos.x, startPos.y, startPos.z)
-            if State.freecamStealthVeh then pcall(SetEntityAlpha, carryVeh, 0, false) end
-            PrepVehiclePhysics(carryVeh)
-            pcall(SetEntityCollision, carryVeh, false, true)
-            SetEntityCoordsNoOffset(carryVeh, startPos.x, startPos.y, startPos.z, false, false, false)
-            SetEntityHeading(carryVeh, yaw)
-            SetEntityVelocity(carryVeh, hd.x * 98.0, hd.y * 98.0, 0.0)
+            if State.freecamStealthVeh then pcall(SetEntityAlpha, v, 0, false) end
+            PrepVehiclePhysics(v)
+            pcall(SetEntityCollision, v, false, true)
+            SetEntityCoordsNoOffset(v, startPos.x, startPos.y, startPos.z, false, false, false)
+            SetEntityHeading(v, yaw)
+            SetEntityVelocity(v, hd.x * 98.0, hd.y * 98.0, 0.0)
             Wait(150)
 
-            -- Step 4: Home in above ground at high speed tracking live target coords + velocity
+            -- Home above ground at high speed tracking live target coords
             local cruiseSpd = 105.0
             local flightDl = GetGameTimer() + 1850
-            while Running and DoesEntityExist(carryVeh) and DoesEntityExist(tPed) and GetGameTimer() < flightDl do
-                NetworkRequestControlOfEntity(carryVeh)
+            while Running and DoesEntityExist(v) and DoesEntityExist(tPed) and GetGameTimer() < flightDl do
+                NetworkRequestControlOfEntity(v)
                 local dt = Clamp(GetFrameTime(), 0.004, 0.06)
                 local curT, curVel = GetEntityCoords(tPed), GetEntityVelocity(tPed)
-                local vc = GetEntityCoords(carryVeh)
+                local vc = GetEntityCoords(v)
                 local aimPt = vector3(curT.x + curVel.x * 0.14, curT.y + curVel.y * 0.14, curT.z - 0.25)
                 local dir = aimPt - vc
                 local curD = #dir
                 if curD <= 11.5 then break end
                 local u = dir / curD
                 local nxt = vc + u * math.min(curD, cruiseSpd * dt)
-                pcall(SetEntityCollision, carryVeh, false, true)
-                SetEntityCoordsNoOffset(carryVeh, nxt.x, nxt.y, nxt.z, false, false, false)
-                SetEntityHeading(carryVeh, math.deg(math.atan(-u.x, u.y)))
-                ActivatePhysics(carryVeh)
-                SetEntityVelocity(carryVeh, u.x * cruiseSpd, u.y * cruiseSpd, u.z * cruiseSpd)
+                pcall(SetEntityCollision, v, false, true)
+                SetEntityCoordsNoOffset(v, nxt.x, nxt.y, nxt.z, false, false, false)
+                SetEntityHeading(v, math.deg(math.atan(-u.x, u.y)))
+                ActivatePhysics(v)
+                SetEntityVelocity(v, u.x * cruiseSpd, u.y * cruiseSpd, u.z * cruiseSpd)
                 Wait(0)
             end
 
-            -- Step 5: Upward wedge scoop right above street clearance (zero underground collision lock)
-            if Running and DoesEntityExist(carryVeh) and DoesEntityExist(tPed) then
-                local minDim, _ = GetModelDimensions(GetEntityModel(carryVeh))
+            -- Upward wedge scoop right above street clearance (no underground terrain lock)
+            if Running and DoesEntityExist(v) and DoesEntityExist(tPed) then
+                local minDim, _ = GetModelDimensions(GetEntityModel(v))
                 local tireDrop = math.abs((minDim and minDim.z) or -0.65)
-                PrepVehiclePhysics(carryVeh)
-                pcall(SetEntityCollision, carryVeh, true, true)
+                PrepVehiclePhysics(v)
+                pcall(SetEntityCollision, v, true, true)
                 for f = 1, 16 do
-                    if not Running or not DoesEntityExist(carryVeh) or not DoesEntityExist(tPed) then break end
-                    NetworkRequestControlOfEntity(carryVeh)
+                    if not Running or not DoesEntityExist(v) or not DoesEntityExist(tPed) then break end
+                    NetworkRequestControlOfEntity(v)
                     local curT, curVel = GetEntityCoords(tPed), GetEntityVelocity(tPed)
-                    local vc = GetEntityCoords(carryVeh)
+                    local vc = GetEntityCoords(v)
                     local dir = (curT + curVel * 0.10) - vc
                     local dl2 = #dir
                     local u = (dl2 > 0.05) and (dir / dl2) or hd
                     local scoopYaw = math.deg(math.atan(-u.x, u.y))
                     if f == 1 then
                         local safeZ = math.max(curT.z - 0.55, (curT.z - 0.96) + tireDrop - 0.05)
-                        SetEntityCoordsNoOffset(carryVeh, curT.x - u.x * 0.9, curT.y - u.y * 0.9, safeZ, true, true, true)
+                        SetEntityCoordsNoOffset(v, curT.x - u.x * 0.9, curT.y - u.y * 0.9, safeZ, true, true, true)
                     end
-                    pcall(SetEntityRotation, carryVeh, 34.0, 0.0, scoopYaw, 2, true)
-                    ActivatePhysics(carryVeh)
-                    SetEntityVelocity(carryVeh, u.x * 38.0, u.y * 38.0, 132.0)
-                    pcall(ApplyForceToEntity, carryVeh, 1, u.x * 14.0, u.y * 14.0, 95.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
+                    pcall(SetEntityRotation, v, 34.0, 0.0, scoopYaw, 2, true)
+                    ActivatePhysics(v)
+                    SetEntityVelocity(v, u.x * 38.0, u.y * 38.0, 132.0)
+                    pcall(ApplyForceToEntity, v, 1, u.x * 14.0, u.y * 14.0, 95.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
                     Wait(0)
                 end
-                pcall(SetEntityAngularVelocity, carryVeh, math.random() * 4.0 - 2.0, math.random() * 4.0 - 2.0, math.random() * 6.0 - 3.0)
-                Notify("Player Launch executed (100m open-air upward scoop).")
+                pcall(SetEntityAngularVelocity, v, math.random() * 4.0 - 2.0, math.random() * 4.0 - 2.0, math.random() * 6.0 - 3.0)
             end
         end)
 
-        if carryVeh and DoesEntityExist(carryVeh) then
-            pcall(SetEntityCollision, carryVeh, true, true)
+        if v and DoesEntityExist(v) then
+            pcall(SetEntityCollision, v, true, true)
             if State.freecamStealthVeh then
                 CreateThread(function()
                     Wait(1100)
-                    if DoesEntityExist(carryVeh) then pcall(ResetEntityAlpha, carryVeh) end
+                    if DoesEntityExist(v) then pcall(ResetEntityAlpha, v) end
                 end)
             end
         end
-
-        SyncGrandPositionAc()
-        Runtime.carryLaunchBusy = false
         Runtime.fcBusy = false
         if not ok and err then
-            Notify("Player Launch error: " .. tostring(err))
+            Notify("Car Launch error: " .. tostring(err))
         end
     end)
-end
-
-local function LaunchTargetWithCar(tPed, camFwd)
-    RunCarryLaunch(tPed, camFwd)
 end
 
 local function ToggleHoverFreezeVehicle(v)
@@ -2687,7 +2644,7 @@ local function BuildSearchCatalog()
         "self_health", "self_movement", "self_wardrobe", "self_peds", "self_emotes", "self_walkstyles",
         "veh_yours", "veh_tuning", "weapon_general", "weapon_visuals", "weapon_play",
         "damager_main", "damager_visuals", "visuals_esp", "visuals_customize", "visuals_world",
-        "protections", "grand_bypass", "grand_tools", "fivem", "settings_binds", "settings_teleports"
+        "protections", "grand_bypass", "grand_tools", "fivem", "settings_fps", "settings_binds", "settings_teleports"
     }
     for _, pid in ipairs(pages) do
         for _, item in ipairs(GetItemsForPage(pid)) do
@@ -3016,48 +2973,13 @@ GetItemsForPage = function(page)
                 ClonePedToTarget(tPed, PlayerPedId())
                 Notify("Outfit copied.")
             end },
-            { label = (Runtime.forceCarryPed == tPed and tPed ~= 0) and "Force Carry (In Arms): ON" or "Force Carry (In Arms): OFF", type = "action", warn = true, desc = "Toggle cradling player across your front arms (box_carry + lying pose)", onSelect = function()
+            { label = "Force Carry Player", type = "action", warn = true, desc = "Attach & carry selected player on shoulder", onSelect = function()
                 local me = PlayerPedId()
-                if Runtime.forceCarryPed == tPed then
-                    StopForceCarry(true)
-                    Notify("Force Carry: OFF")
-                else
-                    if Runtime.forceCarryPed ~= 0 then StopForceCarry(false) end
-                    Runtime.forceCarryFallbackNm = false
-                    if IsPedInAnyVehicle(tPed, false) then
-                        local tv = GetVehiclePedIsIn(tPed, false)
-                        CreateThread(function()
-                            if tv and tv ~= 0 and DoesEntityExist(tv) then
-                                EjectOccupantsWithTaser(tv)
-                                local ejDl = GetGameTimer() + 400
-                                while Running and DoesEntityExist(tPed) and IsPedInAnyVehicle(tPed, false) and GetGameTimer() < ejDl do
-                                    Wait(20)
-                                end
-                            end
-                            if Running and DoesEntityExist(tPed) then
-                                Runtime.forceCarryPed = tPed
-                                Runtime.forceCarryPid = pid
-                                pcall(DetachEntity, tPed, true, false)
-                                local cDict, cAnim, ox, oy, oz = ResolveForceCarryPose()
-                                ApplyForceCarryAttach(PlayerPedId(), tPed, cDict, cAnim, ox, oy, oz)
-                                Notify("Force Carry (In Arms): ON")
-                            end
-                        end)
-                    else
-                        Runtime.forceCarryPed = tPed
-                        Runtime.forceCarryPid = pid
-                        pcall(DetachEntity, tPed, true, false)
-                        local cDict, cAnim, ox, oy, oz = ResolveForceCarryPose()
-                        ApplyForceCarryAttach(me, tPed, cDict, cAnim, ox, oy, oz)
-                        Notify("Force Carry (In Arms): ON")
-                    end
+                if RequestAnimDictSync("missfinale_c2mcs_1") then
+                    TaskPlayAnim(me, "missfinale_c2mcs_1", "fin_c2_mcs_1_camman", 8.0, -8.0, -1, 49, 0, false, false, false)
                 end
-            end },
-            { label = "Sky-Drop / Player Launch", type = "action", warn = true, desc = "If Grand Carry active: +320m sky-drop; else 100m open-air upward scoop", onSelect = function()
-                if DoesEntityExist(tPed) then LaunchTargetWithCar(tPed) end
-            end },
-            { label = "Request Grand RP Arm Carry", type = "action", desc = "Send Grand RP mode-1 front-arm carry prompt to player", onSelect = function()
-                RequestGrandArmCarry(pid)
+                AttachEntityToEntity(tPed, me, 0, 0.27, 0.15, 0.63, 0.5, 0.5, 180.0, false, false, false, false, 2, false)
+                Notify("Carrying player.")
             end },
             { label = "Piggyback Player", type = "action", warn = true, desc = "Attach onto player's back (piggyback)", onSelect = function()
                 local me = PlayerPedId()
@@ -3069,17 +2991,11 @@ GetItemsForPage = function(page)
             { label = "Attach To Player", type = "action", desc = "Attach your ped to target player", onSelect = function()
                 AttachEntityToEntity(PlayerPedId(), tPed, 0, 0.0, -0.8, 0.0, 0.0, 0.0, 0.0, false, false, false, false, 2, false)
             end },
-            { label = "Detach / Stop Carry", type = "action", desc = "Stop Force Carry, detach both peds & cancel Grand RP carry", onSelect = function()
+            { label = "Detach / Stop Carry", type = "action", desc = "Detach self and target & stop carry anim", onSelect = function()
                 local me = PlayerPedId()
-                StopForceCarry(true)
-                CancelGrandCarryRemote()
                 DetachEntity(me, true, false)
-                if DoesEntityExist(tPed) then
-                    DetachEntity(tPed, true, false)
-                    pcall(SetEntityCollision, tPed, true, true)
-                end
+                DetachEntity(tPed, true, false)
                 ClearPedTasksImmediately(me)
-                Notify("Carry stopped & detached.")
             end },
             { label = "Clone Player Ped", type = "action", desc = "Spawn a ped clone of player", onSelect = function() ClonePed(tPed, true, false, true) end },
         }
@@ -3100,7 +3016,7 @@ GetItemsForPage = function(page)
                     TriggerBlackHole(GetEntityCoords(tPed), pid, true)
                 end
             end },
-            { label = "Player Launch (100m Scoop)", type = "action", warn = true, desc = "Synced Grand Carry sky-drop if carried, else 100m open-air upward scoop", onSelect = function()
+            { label = "Car Launch (100m Up)", type = "action", warn = true, desc = "Eject target if seated, claim car 100m away & launch upward", onSelect = function()
                 if DoesEntityExist(tPed) then LaunchTargetWithCar(tPed) end
             end },
             { label = "Car Ram (Homing)", type = "action", warn = true, desc = "Claim car and ram straight into player", onSelect = function()
@@ -3696,9 +3612,69 @@ GetItemsForPage = function(page)
             { label = "Menu X Position", type = "slider", key = "posX", targetTable = Menu, min = 0.01, max = 0.72, step = 0.02, desc = "Move menu horizontally" },
             { label = "Menu Y Position", type = "slider", key = "posY", targetTable = Menu, min = 0.02, max = 0.55, step = 0.02, desc = "Move menu vertically" },
             { type = "divider", label = "Tools" },
+            { label = "FPS & Performance", type = "submenu", target = "settings_fps", subtitle = "SETTINGS > FPS", desc = "LOD scale, shadows, decals, ambient density & cache cleanup" },
             { label = "FiveM Utilities", type = "submenu", target = "fivem", subtitle = "FIVEM", desc = "Server Info, Running Resources, Anti-AFK & Streamer Mode" },
             { label = "Unload Phantom", type = "action", warn = true, desc = "Cleanly unload script, stop loops & destroy overlay", onSelect = function()
                 if ShutdownPhantom then CreateThread(ShutdownPhantom) end
+            end },
+        }
+
+    elseif page == "settings_fps" then
+        local liveFps = math.floor(1.0 / math.max(GetFrameTime(), 0.001))
+        return {
+            { type = "divider", label = "Live Performance" },
+            { label = string.format("Current Frame Rate: %d FPS", liveFps), type = "action", desc = "Press Enter to refresh live FPS reading" },
+            { label = "Apply Full FPS Boost Preset", type = "action", desc = "Enable LOD scaling, no shadows, no decals, low traffic & weather FX", onSelect = function()
+                State.fpsBoostLod = true
+                State.fpsLodScale = 0.45
+                State.fpsNoShadows = true
+                State.fpsNoDecals = true
+                State.fpsReduceTraffic = true
+                State.fpsDensityMult = 0.15
+                State.fpsNoWeatherFx = true
+                State.fpsAutoClearFx = true
+                ApplyShadowBoost(true)
+                local c = GetEntityCoords(PlayerPedId())
+                pcall(ClearAllBrokenGlass)
+                pcall(RemoveParticleFxInRange, c.x, c.y, c.z, 60.0)
+                Notify("Full FPS Boost Preset enabled.")
+            end },
+            { label = "Reset Graphics / FPS Defaults", type = "action", desc = "Disable all FPS overrides & restore shadows/weather", onSelect = function()
+                ResetFpsSettings()
+                Notify("FPS & graphics defaults restored.")
+            end },
+            { type = "divider", label = "Granular FPS Tweaks" },
+            { label = "Low LOD Scale", type = "toggle", key = "fpsBoostLod", desc = "Reduce world prop & building detail distance per frame" },
+            { label = "LOD Scale Value", type = "slider", key = "fpsLodScale", min = 0.25, max = 1.0, step = 0.05, desc = "Lower = higher FPS, shorter detail draw distance" },
+            { label = "Disable Dynamic Shadows", type = "toggle", key = "fpsNoShadows", desc = "Disable cascade & rope shadows for strong GPU FPS gain", onToggle = function(v)
+                ApplyShadowBoost(v)
+            end },
+            { label = "Disable Bullet & Tire Decals", type = "toggle", key = "fpsNoDecals", desc = "Stop rendering blood, bullet holes & skid marks" },
+            { label = "Reduce Peds & Traffic", type = "toggle", key = "fpsReduceTraffic", desc = "Lower ambient NPC & AI car spawn multipliers" },
+            { label = "Ambient Density Multiplier", type = "slider", key = "fpsDensityMult", min = 0.0, max = 1.0, step = 0.05, desc = "Ambient NPC/traffic multiplier when Reduce Traffic is ON" },
+            { label = "Disable Rain & Wind FX", type = "toggle", key = "fpsNoWeatherFx", desc = "Suppress rain particles & wind physics overhead", onToggle = function(v)
+                if not v then pcall(SetRainLevel, -1.0) end
+            end },
+            { label = "Auto-Clear Glass & Particles", type = "toggle", key = "fpsAutoClearFx", desc = "Periodically purge nearby broken glass & particles every 3s" },
+            { type = "divider", label = "Instant Cleanup" },
+            { label = "Clear Decals, Glass & Particles Now", type = "action", desc = "Clear broken glass, ped blood & nearby particles immediately", onSelect = function()
+                local ped = PlayerPedId()
+                local c = GetEntityCoords(ped)
+                pcall(ClearAllBrokenGlass)
+                pcall(ClearPedBloodDamage, ped)
+                pcall(ResetPedVisibleDamage, ped)
+                pcall(RemoveParticleFxInRange, c.x, c.y, c.z, 80.0)
+                Notify("Cleared decals, glass & nearby particles.")
+            end },
+            { label = "Clear Nearby NPCs (100m)", type = "action", desc = "Remove ambient NPCs within 100m to free CPU/FPS", onSelect = function()
+                local c = GetEntityCoords(PlayerPedId())
+                pcall(ClearAreaOfPeds, c.x, c.y, c.z, 100.0, 1)
+                Notify("Cleared nearby NPCs.")
+            end },
+            { label = "Clear Idle Vehicles (100m)", type = "action", desc = "Remove empty nearby vehicles within 100m", onSelect = function()
+                local c = GetEntityCoords(PlayerPedId())
+                pcall(ClearAreaOfVehicles, c.x, c.y, c.z, 100.0, false, false, false, false, false)
+                Notify("Cleared nearby vehicles.")
             end },
         }
 
@@ -3788,6 +3764,7 @@ GetItemsForPage = function(page)
                 for k, _ in pairs(State.binds) do State.binds[k] = -1 end
                 State.binds.damagerFire = 38
                 State.customBinds = {}
+                ResetFpsSettings()
                 SaveConfig()
             end },
         }
@@ -4416,7 +4393,7 @@ local function ExecuteFreecamMode(modeIdx, camPos, camRot, fwd, ped)
         else
             Notify("Aim at a player first.")
         end
-    elseif modeIdx == 7 then -- Player Launch (Carry)
+    elseif modeIdx == 7 then -- Car Launch (100m)
         if Runtime.fcAimTarget then LaunchTargetWithCar(Runtime.fcAimTarget.ped, fwd)
         else Notify("Aim at a player first.") end
     elseif modeIdx == 8 then -- Ram Player (Homing)
@@ -5079,7 +5056,6 @@ SendHudState = function(ped, force)
         if sel == 1 and Runtime.bhActive then activeTag = "ACTIVE"
         elseif sel == 5 and Runtime.fcMagnet then activeTag = "ON"
         elseif sel == 6 and Runtime.fcMagnetPid then activeTag = "ON"
-        elseif sel == 7 and Runtime.carryLaunchBusy then activeTag = "ACTIVE"
         elseif sel == 9 and Runtime.fcStackPed ~= 0 then activeTag = "ON"
         elseif sel == 10 and Runtime.fcBlowLoop then activeTag = "LOOP"
         elseif sel == 15 and Runtime.fcAimVeh and Runtime.frozenVehs[Runtime.fcAimVeh] then activeTag = "FROZEN" end
@@ -5506,12 +5482,12 @@ CreateThread(function()
 
         TickMovement(ped, pid)
         TickFreecam(ped, pid)
-        TickForceCarry(ped)
         TickBlackHole()
         TickDamager(ped, pid)
         TickVehicles(ped)
         TickWeapons(ped, pid)
         TickVisualsAndEsp(ped, pid)
+        TickPerformance(ped)
         TickProtections(ped)
         TickGrandSync()
         local nowFv = GetGameTimer()
@@ -5547,11 +5523,7 @@ ShutdownPhantom = function()
         pcall(RemoveEventHandler, Runtime.unloadEvt)
         Runtime.unloadEvt = nil
     end
-    if Runtime.carryStateEvt then
-        pcall(RemoveEventHandler, Runtime.carryStateEvt)
-        Runtime.carryStateEvt = nil
-    end
-    StopForceCarry(true)
+    ResetFpsSettings()
     State.freecam = false
     State.godmode = false
     State.noclip = false
