@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <title>Phantom Menu</title>
-    <link rel="stylesheet" href="style.css?v=20261212g" />
+    <link rel="stylesheet" href="style.css?v=20261212h" />
 </head>
 <body>
     <!-- External Client-Side Character Overlay (Only On Your Screen) -->
@@ -25,34 +25,43 @@
         <div class="loader-card">
             <div class="loader-top-bar"></div>
             <div class="loader-head">
-                <svg class="loader-logo" width="34" height="34" style="width:34px;height:34px;flex-shrink:0;" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M32 6C19 6 11 15 11 28V52L18 46L25 53L32 46L39 53L46 46L53 52V28C53 15 45 6 32 6Z" fill="url(#phantomLoaderGrad)" stroke="#111115" stroke-width="2.2" stroke-linejoin="round"/>
-                    <path d="M20 26L27 29L21 32Z" fill="#111115"/>
-                    <path d="M44 26L37 29L43 32Z" fill="#111115"/>
-                    <path d="M26 38H38" stroke="#111115" stroke-width="2.2" stroke-linecap="round"/>
-                    <defs>
-                        <linearGradient id="phantomLoaderGrad" x1="11" y1="6" x2="53" y2="53" gradientUnits="userSpaceOnUse">
-                            <stop stop-color="#FFE680"/>
-                            <stop offset="0.55" stop-color="#F5B92D"/>
-                            <stop offset="1" stop-color="#B87A05"/>
-                        </linearGradient>
-                    </defs>
-                </svg>
+                <div class="loader-logo-wrap">
+                    <div class="loader-logo-aura"></div>
+                    <svg class="loader-logo" width="36" height="36" style="width:36px;height:36px;flex-shrink:0;" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M32 6C19 6 11 15 11 28V52L18 46L25 53L32 46L39 53L46 46L53 52V28C53 15 45 6 32 6Z" fill="url(#phantomLoaderGrad)" stroke="#111115" stroke-width="2.2" stroke-linejoin="round"/>
+                        <path d="M20 26L27 29L21 32Z" fill="#111115"/>
+                        <path d="M44 26L37 29L43 32Z" fill="#111115"/>
+                        <path d="M26 38H38" stroke="#111115" stroke-width="2.2" stroke-linecap="round"/>
+                        <defs>
+                            <linearGradient id="phantomLoaderGrad" x1="11" y1="6" x2="53" y2="53" gradientUnits="userSpaceOnUse">
+                                <stop stop-color="#FFE680"/>
+                                <stop offset="0.55" stop-color="#F5B92D"/>
+                                <stop offset="1" stop-color="#B87A05"/>
+                            </linearGradient>
+                        </defs>
+                    </svg>
+                </div>
                 <div class="loader-brand">
-                    <span class="loader-title">PHANTOM</span>
-                    <span class="loader-sub">INITIALIZING RUNTIME</span>
+                    <div class="loader-title-row">
+                        <span class="loader-title">PHANTOM</span>
+                        <span class="loader-badge">EDITION</span>
+                    </div>
+                    <div class="loader-sub-row">
+                        <span class="loader-live-dot"></span>
+                        <span class="loader-sub">INITIALIZING RUNTIME</span>
+                    </div>
                 </div>
             </div>
             <div class="loader-bar-track">
-                <div id="loader-bar-fill" class="loader-bar-fill" style="width: 18%;"></div>
+                <div id="loader-bar-fill" class="loader-bar-fill" style="width: 12%;"></div>
             </div>
             <div class="loader-meta">
                 <span id="loader-status" class="loader-status">Injecting core modules...</span>
-                <span id="loader-pct" class="loader-pct">18%</span>
+                <span id="loader-pct" class="loader-pct">12%</span>
             </div>
             <div class="loader-hint">
-                <span>Menu: <kbd id="loader-menu-key">F5</kbd></span>
-                <span>Bind Feature: <kbd>F9</kbd></span>
+                <span>Menu <kbd id="loader-menu-key">F5</kbd></span>
+                <span>Bind <kbd>F9</kbd></span>
             </div>
         </div>
     </div>
@@ -185,6 +194,6 @@
         </div>
     </div>
 
-    <script src="app.js?v=20261212g"></script>
+    <script src="app.js?v=20261212h"></script>
 </body>
 </html>

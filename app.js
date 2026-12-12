@@ -355,11 +355,32 @@ function renderHud(payload) {
 }
 
 let loaderDrivenByLua = false;
-let loaderBootPct = 18;
+let loaderVisualPct = 12;
+let loaderTargetPct = 12;
+let loaderRafId = 0;
+
+function tickLoaderTween() {
+    const diff = loaderTargetPct - loaderVisualPct;
+    if (Math.abs(diff) <= 0.35) {
+        loaderVisualPct = loaderTargetPct;
+        loaderRafId = 0;
+    } else {
+        loaderVisualPct += diff * 0.16;
+        loaderRafId = requestAnimationFrame(tickLoaderTween);
+    }
+    if (loaderBarFill) loaderBarFill.style.width = `${loaderVisualPct.toFixed(1)}%`;
+    if (loaderPct) loaderPct.textContent = `${Math.round(loaderVisualPct)}%`;
+}
+
+function setLoaderProgress(pct) {
+    loaderTargetPct = Math.max(loaderTargetPct, Math.max(0, Math.min(100, pct)));
+    if (!loaderRafId) loaderRafId = requestAnimationFrame(tickLoaderTween);
+}
+
 const loaderFallbackSteps = [
-    { pct: 42, status: "Loading PHANTOM hooks..." },
-    { pct: 74, status: "Initializing bypass & binds..." },
-    { pct: 95, status: "Finalizing interface..." },
+    { pct: 38, status: "Loading PHANTOM hooks..." },
+    { pct: 72, status: "Initializing bypass & binds..." },
+    { pct: 100, status: "Ready" },
 ];
 let loaderFallbackStep = 0;
 const loaderFallbackTimer = setInterval(() => {
@@ -369,22 +390,21 @@ const loaderFallbackTimer = setInterval(() => {
     }
     if (loaderFallbackStep < loaderFallbackSteps.length) {
         const s = loaderFallbackSteps[loaderFallbackStep++];
-        loaderBootPct = s.pct;
-        if (loaderBarFill) loaderBarFill.style.width = `${s.pct}%`;
-        if (loaderPct) loaderPct.textContent = `${s.pct}%`;
+        setLoaderProgress(s.pct);
         if (loaderStatus) loaderStatus.textContent = s.status;
     } else {
         clearInterval(loaderFallbackTimer);
         hideLoaderOverlay();
     }
-}, 650);
+}, 520);
 
 function hideLoaderOverlay() {
     if (!loaderOverlay || loaderOverlay.classList.contains("hidden")) return;
+    setLoaderProgress(100);
     loaderOverlay.classList.add("fade-out");
     setTimeout(() => {
         if (loaderOverlay) loaderOverlay.classList.add("hidden");
-    }, 260);
+    }, 280);
 }
 
 function renderLoader(payload) {
@@ -397,9 +417,7 @@ function renderLoader(payload) {
         loaderMenuKey.textContent = payload.menuKey;
     }
     if (typeof payload.progress === "number") {
-        const p = Math.max(0, Math.min(100, Math.round(payload.progress)));
-        if (loaderBarFill) loaderBarFill.style.width = `${p}%`;
-        if (loaderPct) loaderPct.textContent = `${p}%`;
+        setLoaderProgress(payload.progress);
     }
     if (payload.status && loaderStatus) {
         loaderStatus.textContent = payload.status;

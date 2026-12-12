@@ -4723,10 +4723,10 @@ end
 -- Inject Auto-Loader Sequence (displays loading bar, then auto-opens menu cleanly)
 CreateThread(function()
     local steps = {
-        { delay = 350, pct = 28, msg = "Injecting Phantom runtime..." },
-        { delay = 450, pct = 56, msg = "Initializing hooks & bypass..." },
-        { delay = 480, pct = 84, msg = "Syncing saved config & binds..." },
-        { delay = 420, pct = 100, msg = "Ready — Opening Phantom" },
+        { delay = 300, pct = 22, msg = "Injecting Phantom runtime..." },
+        { delay = 380, pct = 48, msg = "Initializing hooks & bypass..." },
+        { delay = 400, pct = 76, msg = "Syncing config & binds..." },
+        { delay = 350, pct = 100, msg = "Ready — Opening Phantom" },
     }
     local mKey = Keybinds[Menu.keybindIndex] and Keybinds[Menu.keybindIndex].label or "F5"
     local waitMs = 0
@@ -4734,7 +4734,7 @@ CreateThread(function()
         Wait(50)
         waitMs = waitMs + 50
     end
-    Wait(220)
+    Wait(140)
     for _, s in ipairs(steps) do
         if not Running or not Menu.loaderActive then break end
         if duiObj then
