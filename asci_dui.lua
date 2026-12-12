@@ -344,6 +344,8 @@ local FreecamModes = {
     "Drop Container",
     "Cone Rain",
     "Teleport Here",
+    "Freeze Car (Hover)",
+    "Delete Car",
 }
 local DamagerModes = { "Taser (StunGun)", "Flare Gun" }
 local DamagerBones = { "Head", "Neck", "Chest", "Pelvis" }
@@ -921,6 +923,9 @@ local Runtime = {
     fcStackBusy = false,
     fcBlowLoop = false,
     fcLastBlowMs = 0,
+    fcAimVeh = nil,
+    frozenVehs = {},
+    frozenLastTickMs = 0,
     bhActive = false,
     bhBusy = false,
     bhTargetPid = nil,
@@ -2052,6 +2057,122 @@ local function CarRainAt(pos)
     end)
 end
 
+local function FindClosestVehNear(pt, maxD, ignoreVeh)
+    if not pt then return nil end
+    local bestV, bestD = nil, maxD or 6.0
+    for _, v in ipairs(GetVehiclesPool()) do
+        if v ~= ignoreVeh and DoesEntityExist(v) then
+            local d = #(GetEntityCoords(v) - pt)
+            if d < bestD then
+                bestD = d
+                bestV = v
+            end
+        end
+    end
+    return bestV
+end
+
+local function ClaimVehAnyOccupancy(v)
+    if not v or v == 0 or not DoesEntityExist(v) then return false end
+    pcall(SetEntityAsMissionEntity, v, true, true)
+    if IsVehicleSeatFree(v, -1) then
+        return ClaimVehicleFast(v, false, true)
+    end
+    if type(VehToNet) == "function" then
+        local ok, n = pcall(VehToNet, v)
+        if ok and n and n ~= 0 then
+            pcall(SetNetworkIdExistsOnAllMachines, n, true)
+            pcall(SetNetworkIdCanMigrate, n, true)
+        end
+    end
+    local dl = GetGameTimer() + 140
+    NetworkRequestControlOfEntity(v)
+    while Running and not NetworkHasControlOfEntity(v) and GetGameTimer() < dl do
+        NetworkRequestControlOfEntity(v)
+        Wait(0)
+    end
+    return NetworkHasControlOfEntity(v)
+end
+
+local function ToggleHoverFreezeVehicle(v)
+    if not v or v == 0 or not DoesEntityExist(v) then
+        Notify("No vehicle targeted.")
+        return
+    end
+    if Runtime.frozenVehs[v] then
+        Runtime.frozenVehs[v] = nil
+        CreateThread(function()
+            ClaimVehAnyOccupancy(v)
+            if DoesEntityExist(v) then
+                pcall(FreezeEntityPosition, v, false)
+                pcall(ActivatePhysics, v)
+            end
+            Notify("Vehicle unfrozen.")
+        end)
+        return
+    end
+    CreateThread(function()
+        ClaimVehAnyOccupancy(v)
+        if not DoesEntityExist(v) then return end
+        local c = GetEntityCoords(v)
+        local hoverPos = vector3(c.x, c.y, c.z + 0.28)
+        Runtime.frozenVehs[v] = hoverPos
+        for _ = 1, 6 do
+            if not Running or not DoesEntityExist(v) or not Runtime.frozenVehs[v] then break end
+            NetworkRequestControlOfEntity(v)
+            SetEntityCoordsNoOffset(v, hoverPos.x, hoverPos.y, hoverPos.z, false, false, false)
+            SetEntityVelocity(v, 0.0, 0.0, 0.0)
+            pcall(FreezeEntityPosition, v, true)
+            Wait(0)
+        end
+        Notify("Vehicle frozen mid-air (+28cm).")
+    end)
+end
+
+local function SyncedDeleteVehicle(v)
+    if not v or v == 0 or not DoesEntityExist(v) then
+        Notify("No vehicle targeted.")
+        return
+    end
+    Runtime.frozenVehs[v] = nil
+    CreateThread(function()
+        local me = PlayerPedId()
+        pcall(FreezeEntityPosition, v, false)
+        for seat = -1, 6 do
+            local occ = GetPedInVehicleSeat(v, seat)
+            if occ and occ ~= 0 and occ ~= me and DoesEntityExist(occ) then
+                pcall(ClearPedTasksImmediately, occ)
+                if type(TaskLeaveVehicle) == "function" then pcall(TaskLeaveVehicle, occ, v, 16) end
+            end
+        end
+        local waitSeatDl = GetGameTimer() + 120
+        while Running and DoesEntityExist(v) and not IsVehicleSeatFree(v, -1) and GetGameTimer() < waitSeatDl do
+            local drv = GetPedInVehicleSeat(v, -1)
+            if drv and drv ~= 0 and drv ~= me then pcall(ClearPedTasksImmediately, drv) end
+            Wait(15)
+        end
+
+        if DoesEntityExist(v) then
+            ClaimVehAnyOccupancy(v)
+        end
+        if DoesEntityExist(v) then
+            NetworkRequestControlOfEntity(v)
+            pcall(SetEntityAsMissionEntity, v, true, true)
+            pcall(DetachEntity, v, true, true)
+            pcall(SetEntityCollision, v, false, false)
+            pcall(DeleteVehicle, v)
+            if DoesEntityExist(v) then pcall(DeleteEntity, v) end
+            if DoesEntityExist(v) then
+                local vc = GetEntityCoords(v)
+                pcall(SetEntityCoordsNoOffset, v, vc.x, vc.y, -450.0, false, false, false)
+                pcall(SetEntityAsNoLongerNeeded, v)
+                pcall(DeleteEntity, v)
+            end
+        end
+        Notify("Vehicle deleted.")
+    end)
+end
+
 local function CarCageAt(pos)
     if Runtime.fcBusy then return end
     Runtime.fcBusy = true
@@ -2616,6 +2737,20 @@ GetItemsForPage = function(page)
                     SetEntityRotation(v, 180.0, 0.0, GetEntityHeading(v), 2, true)
                 end
             end },
+            { label = "Freeze Car (Hover)", type = "action", warn = true, desc = "Lift target vehicle +28cm into air and freeze it there", onSelect = function()
+                if DoesEntityExist(tPed) and IsPedInAnyVehicle(tPed, false) then
+                    ToggleHoverFreezeVehicle(GetVehiclePedIsIn(tPed, false))
+                else
+                    Notify("Player is not in a vehicle.")
+                end
+            end },
+            { label = "Delete Car (Sync)", type = "action", warn = true, desc = "Eject occupants, claim control & delete target vehicle", onSelect = function()
+                if DoesEntityExist(tPed) and IsPedInAnyVehicle(tPed, false) then
+                    SyncedDeleteVehicle(GetVehiclePedIsIn(tPed, false))
+                else
+                    Notify("Player is not in a vehicle.")
+                end
+            end },
             { label = "Repair Vehicle", type = "action", desc = "Repair target's vehicle", onSelect = function()
                 if DoesEntityExist(tPed) and IsPedInAnyVehicle(tPed, false) then SetVehicleFixed(GetVehiclePedIsIn(tPed, false)) end
             end },
@@ -2914,9 +3049,11 @@ GetItemsForPage = function(page)
                     Notify("Vehicle exploded.")
                 end)
             end },
-            { label = "Delete Vehicle", type = "action", warn = true, desc = "Delete selected vehicle", onSelect = function()
-                SetEntityAsMissionEntity(v, true, true)
-                DeleteVehicle(v)
+            { label = Runtime.frozenVehs[v] and "Unfreeze Vehicle" or "Freeze Car (Hover)", type = "action", warn = true, desc = "Lift vehicle +28cm into air & toggle mid-air freeze", onSelect = function()
+                ToggleHoverFreezeVehicle(v)
+            end },
+            { label = "Delete Vehicle", type = "action", warn = true, desc = "Eject occupants, claim sync & delete selected vehicle", onSelect = function()
+                SyncedDeleteVehicle(v)
                 PopMenu()
             end },
         }
@@ -3712,6 +3849,7 @@ local function StopFreecam(ped)
     Runtime.fcStackPed = 0
     Runtime.fcStackVeh = 0
     Runtime.fcBlowLoop = false
+    Runtime.fcAimVeh = nil
     Runtime.hudSig = ""
     ClearFocus()
     if ped and DoesEntityExist(ped) and not State.noclip then
@@ -3897,6 +4035,18 @@ local function ExecuteFreecamMode(modeIdx, camPos, camRot, fwd, ped)
         State.freecam = false
         StopFreecam(ped)
         if Menu.open then SendMenuState() end
+    elseif modeIdx == 15 then -- Freeze Car (Hover)
+        local targetVeh = Runtime.fcAimVeh
+        if not targetVeh and Runtime.fcAimTarget and DoesEntityExist(Runtime.fcAimTarget.ped) and IsPedInAnyVehicle(Runtime.fcAimTarget.ped, false) then
+            targetVeh = GetVehiclePedIsIn(Runtime.fcAimTarget.ped, false)
+        end
+        ToggleHoverFreezeVehicle(targetVeh)
+    elseif modeIdx == 16 then -- Delete Car
+        local targetVeh = Runtime.fcAimVeh
+        if not targetVeh and Runtime.fcAimTarget and DoesEntityExist(Runtime.fcAimTarget.ped) and IsPedInAnyVehicle(Runtime.fcAimTarget.ped, false) then
+            targetVeh = GetVehiclePedIsIn(Runtime.fcAimTarget.ped, false)
+        end
+        SyncedDeleteVehicle(targetVeh)
     end
 end
 
@@ -3987,13 +4137,24 @@ local function TickFreecam(ped, pid)
     Runtime.fcAimTarget = (bestP ~= 0) and { ped = bestP, pid = bestPid, name = bestNm, dist = bestD } or nil
 
     local ray = StartShapeTestRay(pos.x, pos.y, pos.z, pos.x + fwd.x * 350.0, pos.y + fwd.y * 350.0, pos.z + fwd.z * 350.0, -1, ped, 0)
-    local _, hit, ec = GetShapeTestResult(ray)
+    local _, hit, ec, _, hitEnt = GetShapeTestResult(ray)
     if hit == 1 and ec and not (ec.x == 0.0 and ec.y == 0.0 and ec.z == 0.0) then
         Runtime.fcAimGround = ec
     else
         local farPt = pos + fwd * math.max((State.freecamRange or 150.0) * 0.85, 45.0)
         Runtime.fcAimGround = GroundPointSafe(farPt, 300.0) or farPt
     end
+
+    local myVeh = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or 0
+    local aimVeh = nil
+    if Runtime.fcAimTarget and DoesEntityExist(Runtime.fcAimTarget.ped) and IsPedInAnyVehicle(Runtime.fcAimTarget.ped, false) then
+        aimVeh = GetVehiclePedIsIn(Runtime.fcAimTarget.ped, false)
+    elseif hit == 1 and hitEnt and hitEnt ~= 0 and hitEnt ~= myVeh and DoesEntityExist(hitEnt) and IsEntityAVehicle(hitEnt) then
+        aimVeh = hitEnt
+    else
+        aimVeh = FindClosestVehNear(Runtime.fcAimGround, 5.5, myVeh)
+    end
+    Runtime.fcAimVeh = (aimVeh and DoesEntityExist(aimVeh)) and aimVeh or nil
 
     if not Menu.open then
         if Runtime.fcAimTarget and DoesEntityExist(Runtime.fcAimTarget.ped) then
@@ -4405,12 +4566,17 @@ SendHudState = function(ped, force)
         elseif sel == 5 and Runtime.fcMagnet then activeTag = "ON"
         elseif sel == 6 and Runtime.fcMagnetPid then activeTag = "ON"
         elseif sel == 9 and Runtime.fcStackPed ~= 0 then activeTag = "ON"
-        elseif sel == 10 and Runtime.fcBlowLoop then activeTag = "LOOP" end
+        elseif sel == 10 and Runtime.fcBlowLoop then activeTag = "LOOP"
+        elseif sel == 15 and Runtime.fcAimVeh and Runtime.frozenVehs[Runtime.fcAimVeh] then activeTag = "FROZEN" end
     end
 
     local fcTarget = nil
     if fcActive and Runtime.fcAimTarget and DoesEntityExist(Runtime.fcAimTarget.ped) then
         fcTarget = string.format("%s [%dm]", Runtime.fcAimTarget.name, Runtime.fcAimTarget.dist)
+    elseif fcActive and (sel == 15 or sel == 16) and Runtime.fcAimVeh and DoesEntityExist(Runtime.fcAimVeh) then
+        local vName = GetDisplayNameFromVehicleModel(GetEntityModel(Runtime.fcAimVeh)) or "VEH"
+        local distM = Runtime.fcPos and math.floor(#(GetEntityCoords(Runtime.fcAimVeh) - Runtime.fcPos)) or 0
+        fcTarget = string.format("%s [%dm]", vName, distM)
     end
 
     local dmgOn = (State.damagerEnabled == true)
@@ -4832,6 +4998,22 @@ CreateThread(function()
         TickVisualsAndEsp(ped, pid)
         TickProtections(ped)
         TickGrandSync()
+        local nowFv = GetGameTimer()
+        if (nowFv - (Runtime.frozenLastTickMs or 0)) >= 120 then
+            Runtime.frozenLastTickMs = nowFv
+            for fv, hPos in pairs(Runtime.frozenVehs) do
+                if not fv or not DoesEntityExist(fv) then
+                    Runtime.frozenVehs[fv] = nil
+                else
+                    pcall(NetworkRequestControlOfEntity, fv)
+                    if #(GetEntityCoords(fv) - hPos) > 0.05 then
+                        pcall(SetEntityCoordsNoOffset, fv, hPos.x, hPos.y, hPos.z, false, false, false)
+                    end
+                    pcall(SetEntityVelocity, fv, 0.0, 0.0, 0.0)
+                    pcall(FreezeEntityPosition, fv, true)
+                end
+            end
+        end
         SendHudState(ped, false)
     end
 end)
@@ -4874,6 +5056,12 @@ ShutdownPhantom = function()
         DetachEntity(State.heldVehicle, true, true)
         State.heldVehicle = nil
     end
+    for fv, _ in pairs(Runtime.frozenVehs) do
+        if fv and DoesEntityExist(fv) then
+            pcall(FreezeEntityPosition, fv, false)
+        end
+    end
+    Runtime.frozenVehs = {}
     if ped and DoesEntityExist(ped) then
         FreezeEntityPosition(ped, false)
         SetEntityCollision(ped, true, true)
