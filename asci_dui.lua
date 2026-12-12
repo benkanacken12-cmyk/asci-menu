@@ -1,6 +1,11 @@
 --==============================================================================
 -- PHANTOM Menu - Standalone FiveM DUI Script (Loads UI from GitHub Pages)
 --==============================================================================
+if _G.__PhantomAsciStop then
+    pcall(_G.__PhantomAsciStop)
+end
+
+local Running = true
 local DUI_URL = "https://benkanacken12-cmyk.github.io/asci-menu/?v=" .. tostring(GetGameTimer())
 local duiObj = CreateDui(DUI_URL, 1920, 1080)
 local duiTxd = CreateRuntimeTxd("asci_dui_txd")
@@ -9,7 +14,7 @@ CreateRuntimeTextureFromDuiHandle(duiTxd, "asci_dui_tex", duiHandle)
 
 CreateThread(function()
     Wait(1200)
-    if SendMenuState then SendMenuState() end
+    if Running and SendMenuState then SendMenuState() end
 end)
 --==============================================================================
 -- ASCI Remake - FiveM NUI Client Script
@@ -86,10 +91,18 @@ local TabGroups = {
         { id = "weapon_visuals", label = "Visuals" },
         { id = "weapon_play", label = "Play Game" },
     },
+    damager = {
+        { id = "damager_main", label = "Damager" },
+        { id = "damager_visuals", label = "FOV & Targets" },
+    },
     visuals = {
         { id = "visuals_esp", label = "ESP" },
         { id = "visuals_customize", label = "Customize" },
         { id = "visuals_world", label = "World" },
+    },
+    grand = {
+        { id = "grand_bypass", label = "AC Bypass" },
+        { id = "grand_tools", label = "Grand Tools" },
     },
     settings = {
         { id = "settings_main", label = "Main" },
@@ -114,9 +127,14 @@ local State = {
     noclip = false,
     noclipSpeed = 1.5,
     freecam = false,
-    freecamSpeed = 1.5,
-    freecamMagneto = false,
-    freecamMode = 1, -- 1: Teleport, 2: Magneto, 3: Car Shoot
+    freecamSpeed = 1.8,
+    freecamRange = 150.0,
+    freecamStealthVeh = false,
+    freecamMode = 1,
+    blackholeRadius = 12.0,
+    blackholeForce = 70.0,
+    blackholeSwirl = 35.0,
+    blackholeActive = false,
     flyMode = false,
     flySpeed = 2.0,
     fastRun = false,
@@ -242,11 +260,60 @@ local State = {
     searchQuery = "",
     rainbowHue = 0.0,
 
-    -- Feature Keybinds (1=None, 2=F9, 3=F6, 4=F7, 5=X, 6=G)
-    bindNoclip = 1,
-    bindFreecam = 1,
-    bindFly = 1,
-    bindGodmode = 1,
+    -- Damager (Taser / Flare)
+    damagerEnabled = false,
+    damagerMode = 1, -- 1: Taser, 2: Flare Gun
+    damagerBone = 1, -- 1: Head, 2: Neck, 3: Chest, 4: Pelvis
+    damagerDamage = 1000,
+    damagerFov = 140.0,
+    damagerMaxDist = 250.0,
+    damagerDelayMs = 400,
+    damagerRequireWeapon = false,
+    damagerVisibleOnly = false,
+    damagerIgnoreDead = true,
+    damagerIgnoreNpcs = true,
+    damagerFlareBurn = true,
+    damagerDrawFov = true,
+    damagerRainbowFov = false,
+    damagerTargetDot = true,
+    damagerAutoFollowup = true,
+    damagerMultiTarget = false,
+
+    -- Grand RP Bypass
+    grandAcBypass = false,
+    grandWeaponAc = true,
+    grandPosAc = true,
+    grandMoveAc = true,
+    grandGodAc = true,
+    grandBlockSs = true,
+    grandBlockDisarm = true,
+    grandAntiPrison = false,
+    grandAdminRadar = false,
+    grandKeepNpcs = false,
+
+    -- Feature Keybinds (GTA Control Codes, -1 = None)
+    showKeybindsHud = false,
+    binds = {
+        fly = -1,
+        noclip = -1,
+        freecam = -1,
+        godmode = -1,
+        invisible = -1,
+        fastRun = -1,
+        superJump = -1,
+        noRagdoll = -1,
+        damagerToggle = -1,
+        damagerFire = 38, -- E
+        grandBypass = -1,
+        blackholeAim = -1,
+        vehGod = -1,
+        hornBoost = -1,
+        shiftBoost = -1,
+        tpWaypoint = -1,
+        revive = -1,
+        heal = -1,
+        repairVeh = -1,
+    },
 }
 
 --==============================================================================
@@ -254,9 +321,87 @@ local State = {
 --==============================================================================
 
 local ReviveModes = { "Native", "Hospital", "Instant" }
-local FreecamModes = { "Teleport", "Magneto", "Car Shoot" }
-local FeatureBindLabels = { "None", "F9", "F6", "F7", "X", "G" }
-local FeatureBindCodes = { 0, 56, 167, 168, 73, 47 }
+local FreecamModes = {
+    "Black Hole (1ms TP)",
+    "Black Hole -> Boom",
+    "Car Shoot",
+    "Multi Car Shoot (10x)",
+    "Car Magnet",
+    "Magnet Player",
+    "Player Launch (100m)",
+    "Ram Player (Homing)",
+    "Car on Head (Stack)",
+    "Blow All Vehicles",
+    "Silent Kill (Taser)",
+    "Drop Container",
+    "Cone Rain",
+    "Teleport Here",
+}
+local DamagerModes = { "Taser (StunGun)", "Flare Gun" }
+local DamagerBones = { "Head", "Neck", "Chest", "Pelvis" }
+local DamagerBoneIds = { 31086, 39317, 24818, 11816 }
+
+local BindKeys = {
+    { label = "None", code = -1 },
+    { label = "F1", code = 288 },
+    { label = "F2", code = 289 },
+    { label = "F3", code = 170 },
+    { label = "F5", code = 166 },
+    { label = "F6", code = 167 },
+    { label = "F7", code = 168 },
+    { label = "F9", code = 56 },
+    { label = "F10", code = 57 },
+    { label = "F11", code = 344 },
+    { label = "INSERT", code = 121 },
+    { label = "DELETE", code = 178 },
+    { label = "HOME", code = 213 },
+    { label = "CAPS", code = 137 },
+    { label = "TAB", code = 37 },
+    { label = "LSHIFT", code = 21 },
+    { label = "LALT", code = 19 },
+    { label = "E", code = 38 },
+    { label = "Q", code = 44 },
+    { label = "R", code = 45 },
+    { label = "T", code = 245 },
+    { label = "Y", code = 246 },
+    { label = "U", code = 303 },
+    { label = "G", code = 47 },
+    { label = "H", code = 74 },
+    { label = "K", code = 311 },
+    { label = "L", code = 182 },
+    { label = "X", code = 73 },
+    { label = "C", code = 26 },
+    { label = "V", code = 0 },
+    { label = "B", code = 29 },
+    { label = "N", code = 249 },
+    { label = "M", code = 244 },
+    { label = "Z", code = 20 },
+    { label = "LMB", code = 24 },
+    { label = "RMB", code = 25 },
+    { label = "MMB", code = 348 },
+}
+
+local BindEntries = {
+    { key = "fly", label = "Fly Mode", desc = "Bind key to toggle Fly Mode (e.g. F9)" },
+    { key = "noclip", label = "NoClip", desc = "Bind key to toggle NoClip" },
+    { key = "freecam", label = "Freecam", desc = "Bind key to toggle Freecam" },
+    { key = "godmode", label = "God Mode", desc = "Bind key to toggle God Mode" },
+    { key = "invisible", label = "Invisible", desc = "Bind key to toggle Invisible" },
+    { key = "fastRun", label = "Fast Run", desc = "Bind key to toggle Fast Run" },
+    { key = "superJump", label = "Super Jump", desc = "Bind key to toggle Super Jump" },
+    { key = "noRagdoll", label = "No Ragdoll", desc = "Bind key to toggle No Ragdoll" },
+    { key = "damagerToggle", label = "Taser Damager", desc = "Bind key to toggle Taser Damager ON/OFF" },
+    { key = "damagerFire", label = "Damager Fire Key", desc = "Key used to fire lethal Taser/Flare hit" },
+    { key = "grandBypass", label = "Grand Bypass", desc = "Bind key to toggle Grand RP AC Bypass" },
+    { key = "blackholeAim", label = "Black Hole (Aim)", desc = "Bind key to toggle 1ms-TP Black Hole at aim" },
+    { key = "vehGod", label = "Vehicle God Mode", desc = "Bind key to toggle Vehicle God Mode" },
+    { key = "hornBoost", label = "Horn Boost", desc = "Bind key to toggle Horn Boost" },
+    { key = "shiftBoost", label = "Shift Boost", desc = "Bind key to toggle Shift Boost" },
+    { key = "tpWaypoint", label = "Teleport Waypoint", desc = "Action bind: teleport directly to waypoint" },
+    { key = "revive", label = "Self Revive", desc = "Action bind: revive ped at current coords" },
+    { key = "heal", label = "Self Heal", desc = "Action bind: restore full ped health" },
+    { key = "repairVeh", label = "Repair Vehicle", desc = "Action bind: fix current vehicle" },
+}
 
 local PedPresets = {
     -- Addon / Character Peds (work on servers with streamed addon peds)
@@ -651,6 +796,923 @@ local function DrawText3D(x, y, z, text, r, g, b)
     end
 end
 
+local function DrawText2D(x, y, scale, text, r, g, b, a, center, rightAlign)
+    SetTextFont(4)
+    SetTextProportional(true)
+    SetTextScale(scale, scale)
+    SetTextColour(r or 255, g or 255, b or 255, a or 255)
+    SetTextDropshadow(1, 0, 0, 0, 220)
+    SetTextOutline()
+    SetTextCentre(center == true)
+    if rightAlign then
+        SetTextRightJustify(true)
+        SetTextWrap(0.0, x)
+    else
+        SetTextWrap(0.0, 1.0)
+    end
+    BeginTextCommandDisplayText("STRING")
+    AddTextComponentSubstringPlayerName(tostring(text or ""))
+    EndTextCommandDisplayText(x, y)
+end
+
+local function Clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+local function GetBindLabel(code)
+    if code == nil or code == -1 then return "None" end
+    for _, k in ipairs(BindKeys) do
+        if k.code == code then return k.label end
+    end
+    return string.format("ID:%d", code)
+end
+
+local function CycleBindCode(code, dir)
+    local idx = 1
+    for i, k in ipairs(BindKeys) do
+        if k.code == code then idx = i; break end
+    end
+    local nextIdx = ((idx - 1 + dir) % #BindKeys) + 1
+    return BindKeys[nextIdx].code
+end
+
+local function GetVehiclesPool()
+    local out = {}
+    local seen = {}
+    if type(GetGamePool) == "function" then
+        for _, v in ipairs(GetGamePool("CVehicle") or {}) do
+            if v and v ~= 0 and DoesEntityExist(v) and not seen[v] then
+                seen[v] = true
+                out[#out + 1] = v
+            end
+        end
+        return out
+    end
+    local handle, v = FindFirstVehicle()
+    if handle and handle ~= -1 then
+        local ok = true
+        repeat
+            if v and v ~= 0 and DoesEntityExist(v) and not seen[v] then
+                seen[v] = true
+                out[#out + 1] = v
+            end
+            ok, v = FindNextVehicle(handle)
+        until not ok
+        EndFindVehicle(handle)
+    end
+    return out
+end
+
+--==============================================================================
+-- Runtime State & Subsystems (Radar, Black Hole, Freecam, Damager, Grand Bypass)
+--==============================================================================
+
+local Runtime = {
+    listeningBindKey = nil,
+    listenReadyAt = 0,
+    radarCache = {},
+    radarSig = "",
+    radarLastScanMs = 0,
+    playersSig = "",
+    playersLastScanMs = 0,
+    freeCam = nil,
+    fcPos = nil,
+    fcRot = vector3(0.0, 0.0, 0.0),
+    fcBusy = false,
+    fcAimTarget = nil,
+    fcAimGround = nil,
+    fcMagnet = false,
+    fcMagnetPid = nil,
+    fcMagnetName = "",
+    fcMagnetControlled = {},
+    fcMagnetBusy = false,
+    fcStackPed = 0,
+    fcStackVeh = 0,
+    fcStackClaimMs = 0,
+    fcStackBusy = false,
+    fcBlowLoop = false,
+    fcLastBlowMs = 0,
+    bhActive = false,
+    bhBusy = false,
+    bhTargetPid = nil,
+    bhCenter = nil,
+    bhAutoBoom = false,
+    bhBoomAt = 0,
+    bhVehicles = {},
+    bhLastClaimMs = 0,
+    damagerLastShotMs = 0,
+    damagerPrevDown = false,
+    damagerPending = false,
+    damagerDot = nil,
+    damagerFollowups = {},
+    damagerResH = 1080,
+    hudSig = "",
+    lastHudMs = 0,
+    admRadarCache = {},
+    admRadarLastMs = 0,
+    grandLastSyncMs = 0,
+    grandLastMask = -1,
+    customCam = nil,
+}
+
+local function SyncGrandPositionAc()
+    if not State.grandAcBypass then return end
+    local st = rawget(_G, "__fx_phantom_cpp_ac")
+    if st then st.internalEval = true end
+    pcall(TriggerEvent, "ragemp:eval", '/*__PH_SAFE__*/try{if(typeof UpdatePositionAC==="function")UpdatePositionAC();}catch(_){}')
+    if st then st.internalEval = false end
+end
+
+local function GetRadarVehicles(forceRefresh)
+    local now = GetGameTimer()
+    if not forceRefresh and (now - Runtime.radarLastScanMs) < 350 then
+        return Runtime.radarCache
+    end
+    Runtime.radarLastScanMs = now
+
+    local myC = GetEntityCoords(PlayerPedId())
+    local seenNet = {}
+    local seenPos = {}
+    local list = {}
+    local sigParts = {}
+
+    for _, v in ipairs(GetVehiclesPool()) do
+        local dup = false
+        if type(NetworkGetEntityIsNetworked) == "function" and NetworkGetEntityIsNetworked(v) then
+            local nid = NetworkGetNetworkIdFromEntity(v)
+            if nid and nid ~= 0 then
+                if seenNet[nid] then dup = true else seenNet[nid] = true end
+            end
+        end
+        if not dup then
+            local vc = GetEntityCoords(v)
+            local model = GetEntityModel(v)
+            local posKey = string.format("%d:%d:%d:%d", model, math.floor(vc.x * 5), math.floor(vc.y * 5), math.floor(vc.z * 5))
+            if seenPos[posKey] then
+                dup = true
+            else
+                seenPos[posKey] = true
+            end
+            if not dup then
+                local dist = #(myC - vc)
+                local isFree = IsVehicleSeatFree(v, -1)
+                if dist <= State.radarRange and (not State.radarFreeOnly or isFree) then
+                    local rawName = GetDisplayNameFromVehicleModel(model) or "VEH"
+                    local vName = (rawName ~= "" and rawName ~= "CARNOTFOUND") and rawName or "VEHICLE"
+                    local plate = ""
+                    if type(GetVehicleNumberPlateText) == "function" then
+                        plate = (GetVehicleNumberPlateText(v) or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                    end
+                    local lockStr = (GetVehicleDoorLockStatus(v) > 1) and " [LOCKED]" or ""
+                    local occStr = isFree and "" or " [IN USE]"
+                    local label = plate ~= ""
+                        and string.format("%s [%s] - %.1fm%s%s", vName, plate, dist, lockStr, occStr)
+                        or string.format("%s - %.1fm%s%s", vName, dist, lockStr, occStr)
+                    list[#list + 1] = { handle = v, name = vName, dist = dist, label = label }
+                end
+            end
+        end
+    end
+
+    table.sort(list, function(a, b) return a.dist < b.dist end)
+    for i = 1, #list do
+        sigParts[i] = tostring(list[i].handle)
+    end
+    Runtime.radarCache = list
+    Runtime.radarSig = table.concat(sigParts, ",")
+    return list
+end
+
+local function PrepVehiclePhysics(v)
+    if not v or v == 0 or not DoesEntityExist(v) then return end
+    pcall(FreezeEntityPosition, v, false)
+    pcall(SetEntityCollision, v, true, true)
+    if type(SetEntityDynamic) == "function" then pcall(SetEntityDynamic, v, true) end
+    if type(SetVehicleHandbrake) == "function" then pcall(SetVehicleHandbrake, v, false) end
+    if type(SetVehicleEngineOn) == "function" then pcall(SetVehicleEngineOn, v, true, true, false) end
+    if type(SetEntityInvincible) == "function" then pcall(SetEntityInvincible, v, false) end
+    pcall(ActivatePhysics, v)
+end
+
+local function IsValidTrollingVeh(v, ignoreVeh)
+    if not v or v == 0 or v == ignoreVeh or not DoesEntityExist(v) then return false end
+    if not IsVehicleSeatFree(v, -1) then return false end
+    local cls = GetVehicleClass(v)
+    if cls == 21 then return false end -- skip trains
+    return true
+end
+
+local function FindNearbyVehiclesSorted(nearPos, maxRange, limit, ignoreVeh)
+    local candidates = {}
+    local cap = maxRange or State.freecamRange or 150.0
+    for _, v in ipairs(GetVehiclesPool()) do
+        if IsValidTrollingVeh(v, ignoreVeh) then
+            local d = #(GetEntityCoords(v) - nearPos)
+            if d <= cap then
+                candidates[#candidates + 1] = { v = v, d = d }
+            end
+        end
+    end
+    table.sort(candidates, function(a, b) return a.d < b.d end)
+    local out = {}
+    for i = 1, math.min(#candidates, limit or #candidates) do
+        out[i] = candidates[i].v
+    end
+    return out
+end
+
+local function ClaimVehicleFast(v, stealth, forceTp)
+    if not v or v == 0 or not DoesEntityExist(v) then return false end
+    local me = PlayerPedId()
+    local origPos = GetEntityCoords(me)
+    local wasFrozen = State.freecam or State.noclip
+    pcall(SetEntityAsMissionEntity, v, true, true)
+    if type(VehToNet) == "function" then
+        local ok, n = pcall(VehToNet, v)
+        if ok and n and n ~= 0 then
+            pcall(SetNetworkIdExistsOnAllMachines, n, true)
+            pcall(SetNetworkIdCanMigrate, n, true)
+        end
+    end
+    NetworkRequestControlOfEntity(v)
+    if forceTp or not NetworkHasControlOfEntity(v) then
+        FreezeEntityPosition(me, false)
+        SetPedIntoVehicle(me, v, -1)
+        NetworkRequestControlOfEntity(v)
+        Wait(1)
+        local dl = GetGameTimer() + 35
+        while not NetworkHasControlOfEntity(v) and GetGameTimer() < dl do
+            NetworkRequestControlOfEntity(v)
+            Wait(0)
+        end
+        ClearPedTasksImmediately(me)
+        SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z, false, false, false)
+        SetEntityVelocity(me, 0.0, 0.0, 0.0)
+        if wasFrozen then FreezeEntityPosition(me, true) end
+        SyncGrandPositionAc()
+    end
+    if stealth then pcall(SetEntityAlpha, v, 0, false) end
+    PrepVehiclePhysics(v)
+    return NetworkHasControlOfEntity(v)
+end
+
+local function ClaimVehiclesBatch1ms(vehs, stealth, forceTp)
+    if not vehs or #vehs == 0 then return {} end
+    local me = PlayerPedId()
+    local origPos = GetEntityCoords(me)
+    local origVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+    local wasFrozen = State.freecam or State.noclip
+    local claimed = {}
+
+    for _, v in ipairs(vehs) do
+        if not Running then break end
+        if DoesEntityExist(v) and IsVehicleSeatFree(v, -1) then
+            pcall(SetEntityAsMissionEntity, v, true, true)
+            if type(VehToNet) == "function" then
+                local ok, n = pcall(VehToNet, v)
+                if ok and n and n ~= 0 then
+                    pcall(SetNetworkIdExistsOnAllMachines, n, true)
+                    pcall(SetNetworkIdCanMigrate, n, true)
+                end
+            end
+            NetworkRequestControlOfEntity(v)
+            if forceTp or not NetworkHasControlOfEntity(v) then
+                FreezeEntityPosition(me, false)
+                SetPedIntoVehicle(me, v, -1)
+                NetworkRequestControlOfEntity(v)
+                Wait(1)
+                local dl = GetGameTimer() + 25
+                while not NetworkHasControlOfEntity(v) and GetGameTimer() < dl do
+                    NetworkRequestControlOfEntity(v)
+                    Wait(0)
+                end
+            end
+            if stealth then pcall(SetEntityAlpha, v, 0, false) end
+            PrepVehiclePhysics(v)
+            claimed[#claimed + 1] = v
+        end
+    end
+
+    ClearPedTasksImmediately(me)
+    if origVeh ~= 0 and DoesEntityExist(origVeh) and IsVehicleSeatFree(origVeh, -1) and not State.freecam then
+        SetPedIntoVehicle(me, origVeh, -1)
+    else
+        SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z, false, false, false)
+        SetEntityVelocity(me, 0.0, 0.0, 0.0)
+    end
+    if wasFrozen then FreezeEntityPosition(me, true) end
+    SyncGrandPositionAc()
+    return claimed
+end
+
+local function DestroyVehicleNow(v)
+    if not v or v == 0 or not DoesEntityExist(v) then return end
+    NetworkRequestControlOfEntity(v)
+    pcall(SetEntityInvincible, v, false)
+    if type(SetVehicleCanBreak) == "function" then pcall(SetVehicleCanBreak, v, true) end
+    if type(SetVehicleEngineHealth) == "function" then pcall(SetVehicleEngineHealth, v, -4000.0) end
+    if type(SetVehicleBodyHealth) == "function" then pcall(SetVehicleBodyHealth, v, -4000.0) end
+    if type(SetVehiclePetrolTankHealth) == "function" then pcall(SetVehiclePetrolTankHealth, v, -4000.0) end
+    pcall(SetEntityHealth, v, 0)
+    if type(NetworkExplodeVehicle) == "function" then pcall(NetworkExplodeVehicle, v, true, false, false) end
+    if type(ExplodeVehicle) == "function" then pcall(ExplodeVehicle, v, true, false) end
+    local vp = GetEntityCoords(v)
+    AddExplosion(vp.x, vp.y, vp.z, 7, 100.0, true, false, 1.0)
+end
+
+local function StopBlackHole()
+    for _, v in ipairs(Runtime.bhVehicles) do
+        if DoesEntityExist(v) then
+            pcall(ResetEntityAlpha, v)
+        end
+    end
+    Runtime.bhActive = false
+    Runtime.bhTargetPid = nil
+    Runtime.bhCenter = nil
+    Runtime.bhAutoBoom = false
+    Runtime.bhVehicles = {}
+    State.blackholeActive = false
+end
+
+local function TriggerBlackHole(centerPoint, targetPid, autoBoom)
+    if Runtime.bhBusy then
+        Notify("Black Hole claim already in progress.")
+        return
+    end
+    if Runtime.bhActive and not autoBoom then
+        StopBlackHole()
+        Notify("Black Hole stopped.")
+        return
+    end
+    Runtime.bhBusy = true
+    CreateThread(function()
+        local me = PlayerPedId()
+        local myVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+        local origin = centerPoint
+        if targetPid and NetworkIsPlayerActive(targetPid) then
+            origin = GetEntityCoords(GetPlayerPed(targetPid))
+        elseif not origin then
+            origin = GetEntityCoords(me)
+        end
+        local range = math.max(State.freecamRange or 150.0, 150.0)
+        local list = FindNearbyVehiclesSorted(origin, range, 25, myVeh)
+        if #list == 0 then
+            list = FindNearbyVehiclesSorted(GetEntityCoords(me), range, 25, myVeh)
+        end
+        if #list == 0 then
+            Notify("No free vehicles nearby for Black Hole.")
+            Runtime.bhBusy = false
+            return
+        end
+        local claimed = ClaimVehiclesBatch1ms(list, State.freecamStealthVeh, true)
+        Runtime.bhVehicles = claimed
+        Runtime.bhTargetPid = targetPid
+        Runtime.bhCenter = origin + vector3(0.0, 0.0, 2.5)
+        Runtime.bhAutoBoom = (autoBoom == true)
+        Runtime.bhBoomAt = GetGameTimer() + 1500
+        Runtime.bhLastClaimMs = GetGameTimer()
+        Runtime.bhActive = #claimed > 0
+        State.blackholeActive = Runtime.bhActive
+        Runtime.bhBusy = false
+        if Runtime.bhActive then
+            Notify(string.format("Black Hole active (%d vehicles claimed via 1ms TP).", #claimed))
+        end
+    end)
+end
+
+local function GroundPointSafe(p, maxDrop)
+    if type(StartExpensiveSynchronousShapeTestLosProbe) == "function" then
+        local ray = StartExpensiveSynchronousShapeTestLosProbe(p.x, p.y, p.z + 1.0, p.x, p.y, p.z - (maxDrop or 250.0), 1 + 16, PlayerPedId(), 7)
+        local _, hit, hc = GetShapeTestResult(ray)
+        if hit == 1 and hc then return hc end
+    end
+    local okZ, gz = GetGroundZFor_3dCoord(p.x, p.y, p.z + 50.0, false)
+    if okZ then return vector3(p.x, p.y, gz) end
+    return nil
+end
+
+local function ShootDamagerRay(fromPos, toPos, damage, weaponHash, ownerPed, ignoreVeh)
+    if ignoreVeh and ignoreVeh > 0 then
+        if type(ShootSingleBulletBetweenCoordsIgnoreEntityNew) == "function" then
+            ShootSingleBulletBetweenCoordsIgnoreEntityNew(
+                fromPos.x, fromPos.y, fromPos.z,
+                toPos.x, toPos.y, toPos.z,
+                damage, true, weaponHash, ownerPed,
+                true, false, -1.0, ignoreVeh, true, true, true, true)
+            return
+        elseif type(ShootSingleBulletBetweenCoordsIgnoreEntity) == "function" then
+            ShootSingleBulletBetweenCoordsIgnoreEntity(
+                fromPos.x, fromPos.y, fromPos.z,
+                toPos.x, toPos.y, toPos.z,
+                damage, true, weaponHash, ownerPed,
+                true, false, -1.0, ignoreVeh)
+            return
+        end
+    end
+    ShootSingleBulletBetweenCoords(
+        fromPos.x, fromPos.y, fromPos.z,
+        toPos.x, toPos.y, toPos.z,
+        damage, true, weaponHash, ownerPed,
+        true, false, -1.0)
+end
+
+local function FireDamagerAtPed(targetPed, fallbackBone, ownerPed, dmgOverride)
+    if not targetPed or targetPed == 0 or not DoesEntityExist(targetPed) then return false end
+    local flare = (State.damagerMode == 2)
+    local wepHash = flare and GetHashKey("WEAPON_FLAREGUN") or GetHashKey("WEAPON_STUNGUN")
+    if type(HasWeaponAssetLoaded) == "function" and type(RequestWeaponAsset) == "function" then
+        if not HasWeaponAssetLoaded(wepHash) then
+            RequestWeaponAsset(wepHash, 31, 0)
+            local dl = GetGameTimer() + 250
+            while not HasWeaponAssetLoaded(wepHash) and GetGameTimer() < dl do Wait(0) end
+        end
+    end
+
+    local head = GetPedBoneCoords(targetPed, 31086, 0.0, 0.0, 0.0)
+    if not head or (head.x == 0.0 and head.y == 0.0 and head.z == 0.0) then
+        head = fallbackBone or (GetEntityCoords(targetPed) + vector3(0.0, 0.0, 0.62))
+    end
+    local targetVeh = IsPedInAnyVehicle(targetPed, false) and GetVehiclePedIsIn(targetPed, false) or 0
+    local localVeh = IsPedInAnyVehicle(ownerPed, false) and GetVehiclePedIsIn(ownerPed, false) or 0
+    local ignoreVeh = (targetVeh > 0) and targetVeh or localVeh
+    local dmg = Clamp(math.floor(dmgOverride or State.damagerDamage or 1000), 1, 5000)
+
+    ShootDamagerRay(head + vector3(0.0, 0.0, 0.055), head - vector3(0.0, 0.0, 0.055), dmg, wepHash, ownerPed, ignoreVeh)
+    if flare and State.damagerFlareBurn then
+        pcall(StartEntityFire, targetPed)
+    end
+
+    if State.damagerAutoFollowup and dmg > 1 then
+        for _, f in ipairs(Runtime.damagerFollowups) do
+            if f.ped == targetPed then
+                f.dmg = dmg
+                f.wep = wepHash
+                f.ignite = flare and State.damagerFlareBurn
+                f.dueMs = GetGameTimer() + 220
+                f.waited = false
+                f.retries = 1
+                return true
+            end
+        end
+        if #Runtime.damagerFollowups >= 48 then
+            table.remove(Runtime.damagerFollowups, 1)
+        end
+        Runtime.damagerFollowups[#Runtime.damagerFollowups + 1] = {
+            ped = targetPed,
+            dmg = dmg,
+            wep = wepHash,
+            ignite = flare and State.damagerFlareBurn,
+            dueMs = GetGameTimer() + 220,
+            waited = false,
+            retries = 1,
+        }
+    end
+    return true
+end
+
+local function ComputeGrandBypassMask()
+    local m = 0
+    if State.grandAcBypass then m = m + 1 end
+    if State.grandWeaponAc then m = m + 2 end
+    if State.grandPosAc then m = m + 4 end
+    if State.grandMoveAc then m = m + 8 end
+    if State.grandGodAc then m = m + 16 end
+    if State.grandBlockSs then m = m + 32 end
+    if State.grandBlockDisarm then m = m + 64 end
+    if State.grandAntiPrison then m = m + 128 end
+    if State.grandKeepNpcs then m = m + 256 end
+    if State.freecam then m = m + 512 end
+    if State.noclip then m = m + 1024 end
+    if State.flyMode then m = m + 2048 end
+    if State.godmode then m = m + 4096 end
+    if State.invisible then m = m + 8192 end
+    if State.fastRun then m = m + 16384 end
+    if State.superJump then m = m + 32768 end
+    if State.infAmmo then m = m + 65536 end
+    if State.oneShot or State.damagerEnabled then m = m + 131072 end
+    return m
+end
+
+local function ApplyGrandBypass(enable)
+    local g = _G
+    local st = rawget(g, "__fx_phantom_cpp_ac")
+    if not st then
+        st = { raw = {}, internalEval = false, internalHeal = false, hooked = false }
+        rawset(g, "__fx_phantom_cpp_ac", st)
+    end
+
+    local function isAcEventName(ev, a0)
+        if type(ev) ~= "string" then return false end
+        local l = string.lower(ev)
+        if st.cfg and (st.cfg.w or st.cfg.inf or st.holdSpawned) then
+            if l == "servergivefireweapon" or l == "server_notify" or l == "server_notifywarning"
+                or l == "server_notify_engine" or l == "server:anticheat:tracer"
+                or l == "client:anticheat:fromclient" then
+                return true
+            end
+            if (l == "weaponupdate" or l == "removeweapon") and (st.cfg.inf or st.cfg.w or st.holdSpawned) then
+                return true
+            end
+        end
+        if st.cfg and st.cfg.god and not st.internalSuicide and
+            (l == "server_deathdamagehasbeentaken" or l == "server_changehealthstate"
+             or l == "server_meleeactiondamage" or l == "server_playerdeath") then
+            return true
+        end
+        if st.cfg and st.cfg.antiPrison and (l == "server_getjailback" or l == "server_getdetentionback") then
+            return true
+        end
+        if not st.active then return false end
+        if l == "server_notify" or l == "server_notifywarning" or l == "server_notify_engine"
+            or l == "server_anticheatgravitywarning" or l == "server:anticheat:tracer"
+            or l == "client:anticheat:fromclient" or l == "server_nativespectateoutofstream" then
+            return true
+        end
+        if ev == "ServerStaminaLevel" and a0 == false then return true end
+        if l == "ragemp:proc" and type(a0) == "string" then
+            local pa = string.lower(a0)
+            if string.find(pa, "anticheat", 1, true) or string.find(pa, "server_ac", 1, true)
+                or string.find(pa, "freecam", 1, true) or string.find(pa, "cheater", 1, true)
+                or string.find(pa, "violation", 1, true) then
+                return true
+            end
+        end
+        return string.find(l, "server_ac", 1, true) or string.find(l, "anticheat", 1, true)
+            or string.find(l, "anti_cheat", 1, true) or string.find(l, "anti-cheat", 1, true)
+            or string.find(l, "freecamflag", 1, true) or string.find(l, "flyflag", 1, true)
+            or string.find(l, "meleeflag", 1, true) or string.find(l, "invisreport", 1, true)
+            or string.find(l, "updatepositionac", 1, true) or string.find(l, "screenshot", 1, true)
+            or string.find(l, "screencap", 1, true) or string.find(l, "cheater", 1, true)
+            or string.find(l, "violation", 1, true) or string.find(l, "speedhack", 1, true)
+            or string.find(l, "superjump", 1, true) or string.find(l, "weaponfx", 1, true)
+            or string.find(l, "modmenu", 1, true)
+    end
+
+    if enable then
+        for _, fnm in ipairs({ "TriggerServerEvent", "emitNet", "TriggerServerEventInternal", "TriggerLatentServerEvent", "TriggerLatentServerEventInternal" }) do
+            if not st.raw[fnm] and type(rawget(g, fnm)) == "function" then
+                st.raw[fnm] = rawget(g, fnm)
+                g[fnm] = function(ev, a0, ...)
+                    if (st.active or (st.cfg and (st.cfg.w or st.cfg.inf or st.cfg.god or st.cfg.antiPrison))) and isAcEventName(ev, a0) then
+                        return
+                    end
+                    return st.raw[fnm](ev, a0, ...)
+                end
+            end
+        end
+
+        st.active = true
+        if not st.hooked and RegisterNetEvent and AddEventHandler then
+            st.hooked = true
+            RegisterNetEvent("ragemp:eval")
+            AddEventHandler("ragemp:eval", function(code)
+                if st.internalEval or not st.active or not st.cfg or not st.cfg.ss or type(code) ~= "string" then return end
+                if string.sub(code, 1, 15) == "/*__PH_SAFE__*/" then return end
+                local l = string.lower(code)
+                for _, k in ipairs({ "anticheat", "anti_cheat", "updatepositionac", "checkweapon", "server_notify", "givenweapon", "weaponhashmatch", "globalcheck", "screenshot", "violation", "ban(", "kick(" }) do
+                    if string.find(l, k, 1, true) then CancelEvent(); return end
+                end
+            end)
+            RegisterNetEvent("ragemp:setPosition")
+            AddEventHandler("ragemp:setPosition", function()
+                if st.active and st.cfg and st.cfg.pos and st.cfg.nc then CancelEvent() end
+            end)
+            for _, ev in ipairs({ "ragemp:removeAllWeapons", "ragemp:removeWeapon", "ragemp:removeFromVehicleForce", "ragemp:vehicleExplode" }) do
+                RegisterNetEvent(ev)
+                AddEventHandler(ev, function()
+                    local isWepDis = (ev == "ragemp:removeAllWeapons" or ev == "ragemp:removeWeapon")
+                    if isWepDis then
+                        if st.active and st.cfg and st.cfg.w then CancelEvent() end
+                    elseif st.active and st.cfg and st.cfg.dis then
+                        CancelEvent()
+                    end
+                end)
+            end
+            for _, ev in ipairs({ "ragemp:screenshot", "__cfx_nui:ragemp:screenshotCaptureResult" }) do
+                RegisterNetEvent(ev)
+                AddEventHandler(ev, function()
+                    if st.active and st.cfg and st.cfg.ss then CancelEvent() end
+                end)
+            end
+            for _, ev in ipairs({ "Server_Notify", "Server_NotifyWarning", "Server_Notify_Engine" }) do
+                RegisterNetEvent(ev)
+                AddEventHandler(ev, function()
+                    if st.active then CancelEvent() end
+                end)
+            end
+            RegisterNetEvent("ragemp:invoke")
+            AddEventHandler("ragemp:invoke", function(fnName)
+                if not st.active or type(fnName) ~= "string" then return end
+                local fl = string.lower(fnName)
+                if fl == "takescreenshot" or fl == "capturescreenshot" or fl == "ban" or fl == "kick" then
+                    CancelEvent()
+                elseif (fl == "removeallweapons" or fl == "removeweapon") and st.cfg and st.cfg.w then
+                    CancelEvent()
+                end
+            end)
+            RegisterNetEvent("RemoveWeapon")
+            AddEventHandler("RemoveWeapon", function()
+                if st.active and st.cfg and st.cfg.w then CancelEvent() end
+            end)
+            for _, ev in ipairs({ "Client_SyncPlayerHealth", "Client_DamageInCar", "ragemp:setHealth", "DeathShow", "DeathEffect", "Client_DeathGoToHospital" }) do
+                RegisterNetEvent(ev)
+                AddEventHandler(ev, function()
+                    local guarded = (st.healGuardUntil and GetGameTimer() < st.healGuardUntil)
+                    if (st.cfg and st.cfg.god and not st.internalHeal and not st.internalSuicide) or guarded then
+                        CancelEvent()
+                    end
+                end)
+            end
+        end
+
+        local ncFlag = State.freecam or State.noclip or State.flyMode
+        local dmgFlag = State.oneShot or State.damagerEnabled or State.grandWeaponAc
+        local jmpFlag = State.superJump or State.fastRun or State.grandMoveAc
+        st.cfg = {
+            ac = true,
+            w = State.grandWeaponAc or State.damagerEnabled or State.infAmmo,
+            fp = State.grandWeaponAc,
+            sp = State.grandMoveAc or State.fastRun,
+            ss = State.grandBlockSs,
+            pos = State.grandPosAc,
+            gc = true,
+            dis = State.grandBlockDisarm,
+            nc = ncFlag,
+            god = State.grandGodAc and State.godmode,
+            inv = State.invisible or ncFlag,
+            dmg = dmgFlag,
+            jmp = jmpFlag,
+            inf = State.infAmmo,
+            keepNpcs = State.grandKeepNpcs,
+            antiPrison = State.grandAntiPrison,
+        }
+
+        local js = string.format([====[/*__PH_SAFE__*/(function(){
+  var g = globalThis;
+  try {
+    g.__phCfg = { ac:%s, w:%s, fp:%s, sp:%s, ss:%s, pos:%s, gc:%s, dis:%s, nc:%s, god:%s, inv:%s, dmg:%s, jmp:%s, inf:%s, keepNpcs:%s, antiPrison:%s };
+    g.__phantomAcBypass = !!g.__phCfg.ac;
+    g.__phantomBlockCount = g.__phantomBlockCount || 0;
+    if (typeof g.givenWeapon === 'number') g.__phLegitWeapon = 0 | g.givenWeapon;
+    else if (g.__phLegitWeapon === undefined) g.__phLegitWeapon = -1569615261;
+    var bh = {'-1312131151':1,'-1568386805':1,'1305664598':1,'1119849093':1,'2138347493':1,'1672152130':1,'125959754':1,'-618237638':1,'1752584910':1,'741814745':1,'911657153':1,'1198879012':1};
+    var H_GET_SEL = {'0X0A6DB4965674D243':1,'0X58A62DEC84D1FB6F':1,'0X6678C142FAC881BA':1,'0X4D008FF908B623E2':1};
+    var H_GIVE_WEP = {'0XBF0FD6E56C964FCB':1,'0XD5D9B48EB10FA2C0':1,'0X7D154B840BD03D00':1,'0X9E058151726E58DE':1};
+    var H_REM_WEP = {'0X4899CB088EDF59B8':1,'0X9E47A83BAB72D2C4':1,'0XA48F593CC7A71FCC':1,'0XABBEF2EAC74A02EB':1};
+    var H_REM_ALL = {'0XF25DF915FA38C5F3':1,'0XD129A4C59BEB39B8':1,'0X5FF97B71C576EF53':1,'0X7346A36E01E18FEC':1};
+    var H_SET_AMMO = {'0X14E56BC5B5DB6A19':1,'0X02B78A67FD396A42':1,'0XC8207C41C6D1E3CF':1,'0XF28A81E331A3F337':1};
+    var H_GET_AMMO = {'0X015A522136D7F951':1,'0X63D43044461F40BD':1,'0X2406A9C8DA99D3F4':1,'0X5088CF774DF6D935':1};
+    var H_CAM_COORD = '0XA200EB1EE790F448';
+    var H_REND_CAM = '0X5234F9F10919EABA';
+    var H_GP_CAM = '0X39B5D1B10383F0C8';
+    var H_ENT_VEL = '0X4805D9B1D95A2358';
+    function isWepAcOn() { return !!(g.__phCfg && (g.__phCfg.w || g.__phCfg.inf)); }
+    function syncLegitWep() {
+      if (typeof g.givenWeapon === 'number') g.__phLegitWeapon = 0 | g.givenWeapon;
+      else if (g.__phLegitWeapon === undefined) g.__phLegitWeapon = -1569615261;
+      return 0 | g.__phLegitWeapon;
+    }
+    function isCheatWepHash(rw) {
+      var rwi = 0 | Number(rw);
+      if (rwi === -1569615261 || rwi === 0) return false;
+      var legit = syncLegitWep();
+      if (typeof g.givenWeapon === 'number' && rwi !== legit && g.__phCfg && g.__phCfg.w) return true;
+      return !!(bh[String(rwi)] && rwi !== legit);
+    }
+    function spoofSelWep(rw) {
+      var legit = syncLegitWep();
+      if (isCheatWepHash(rw) && isWepAcOn()) return legit;
+      return rw;
+    }
+    function isLocalEnt(e) { try { return typeof g.PlayerPedId === 'function' && e === g.PlayerPedId(); } catch (_) { return false; } }
+    function isLocalInVeh() { try { var p = g.PlayerPedId(); return !!(p && g.IsPedInAnyVehicle && g.IsPedInAnyVehicle(p, false)); } catch (_) { return false; } }
+    function getSafeCamVec(origRes) {
+      try {
+        var lp = g.mp && g.mp.players && g.mp.players.local;
+        var pos = lp && lp.position ? lp.position : null;
+        if (!pos && typeof g.GetEntityCoords === 'function' && typeof g.PlayerPedId === 'function') {
+          var gc = g.GetEntityCoords(g.PlayerPedId(), false);
+          if (gc) pos = Array.isArray(gc) ? { x: gc[0], y: gc[1], z: gc[2] } : gc;
+        }
+        if (pos && typeof pos.x === 'number') {
+          if (Array.isArray(origRes)) return [pos.x, pos.y, pos.z + 0.65];
+          return { x: pos.x, y: pos.y, z: pos.z + 0.65 };
+        }
+      } catch (_) {}
+      return origRes;
+    }
+    function clampVelVec(v, inVeh) {
+      if (!v) return v;
+      var lim = inVeh ? 95.0 : 6.5;
+      if (Array.isArray(v)) {
+        var vx = Number(v[0]) || 0, vy = Number(v[1]) || 0, vz = Number(v[2]) || 0;
+        var h = Math.sqrt(vx * vx + vy * vy);
+        if (h > lim && h > 0.001) { var k = lim / h; vx *= k; vy *= k; }
+        if (!inVeh && vz > 6.5) vz = 6.5;
+        return [vx, vy, vz];
+      }
+      if (typeof v === 'object' && typeof v.x === 'number') {
+        var ox = Number(v.x) || 0, oy = Number(v.y) || 0, oz = Number(v.z) || 0;
+        var oh = Math.sqrt(ox * ox + oy * oy);
+        if (oh > lim && oh > 0.001) { var ok = lim / oh; ox *= ok; oy *= ok; }
+        if (!inVeh && oz > 6.5) oz = 6.5;
+        return { x: ox, y: oy, z: oz };
+      }
+      return v;
+    }
+    function blk(n, a) {
+      if (!n || typeof n !== 'string') return false;
+      var l = n.toLowerCase();
+      if (isWepAcOn()) {
+        if (l === 'servergivefireweapon' || l === 'server_notify' || l === 'server_notifywarning' || l === 'server_notify_engine' || l === 'server:anticheat:tracer' || l === 'client:anticheat:fromclient') return true;
+        if (l === 'weaponupdate' && (g.__phCfg.inf || g.__phCfg.w || isCheatWepHash(a))) return true;
+      }
+      if (g.__phCfg && g.__phCfg.nc && (l === 'server:anticheat:tracer' || l === 'server_nativespectateoutofstream')) return true;
+      if (g.__phCfg && g.__phCfg.god && (l === 'server_deathdamagehasbeentaken' || l === 'server_changehealthstate' || l === 'server_meleeactiondamage' || l === 'server_playerdeath')) return true;
+      if (g.__phCfg && g.__phCfg.antiPrison && (l === 'server_getjailback' || l === 'server_getdetentionback')) return true;
+      if (!g.__phantomAcBypass) return false;
+      if (l === 'server_notify' || l === 'server_notifywarning' || l === 'server_notify_engine' || l === 'server_anticheatgravitywarning' || l === 'server:anticheat:tracer' || l === 'client:anticheat:fromclient' || l === 'server_nativespectateoutofstream') return true;
+      if (n === 'ServerStaminaLevel' && a === false) return true;
+      return l.indexOf('server_ac') !== -1 || l.indexOf('anticheat') !== -1 || l.indexOf('anti_cheat') !== -1 || l.indexOf('anti-cheat') !== -1 || l.indexOf('freecamflag') !== -1 || l.indexOf('flyflag') !== -1 || l.indexOf('meleeflag') !== -1 || l.indexOf('invisreport') !== -1 || l.indexOf('updatepositionac') !== -1 || l.indexOf('screenshot') !== -1 || l.indexOf('screencap') !== -1 || l.indexOf('cheater') !== -1 || l.indexOf('violation') !== -1 || l.indexOf('speedhack') !== -1 || l.indexOf('superjump') !== -1 || l.indexOf('weaponfx') !== -1 || l.indexOf('modmenu') !== -1;
+    }
+    function wrapFn(obj, key, makeFn) {
+      try {
+        if (!obj || typeof obj[key] !== 'function') return;
+        var cur = obj[key];
+        if (cur.__phWrapped) return;
+        var wrapped = makeFn(cur);
+        wrapped.__phWrapped = true;
+        wrapped.__phOrig = cur;
+        obj[key] = wrapped;
+      } catch (_) {}
+    }
+    function tryReq(reqFn, ids) {
+      for (var i = 0; i < ids.length; i++) {
+        try { var r = reqFn(ids[i], 'client/index.js'); if (r && typeof r === 'object') return r; } catch (_) {}
+      }
+      return null;
+    }
+    function patchAcCore() {
+      if (g.__phInPatchAc) return;
+      g.__phInPatchAc = true;
+      try {
+        var r1 = (typeof g.__non_webpack_require__ === 'function') ? (g.__non_webpack_require__.__phOrig || g.__non_webpack_require__) : null;
+        var r2 = (typeof g.require === 'function') ? (g.require.__phOrig || g.require) : null;
+        var reqFn = r1 || r2;
+        if (!reqFn) { g.__phInPatchAc = false; return; }
+        var cfg = tryReq(reqFn, ['./anticheat/config.js', 'client/anticheat/config.js']);
+        if (cfg && typeof cfg === 'object') {
+          g.__phAcConfig = cfg;
+          if (typeof g.__phOrigCfgEnabled === 'undefined') g.__phOrigCfgEnabled = cfg.enabled;
+          if (g.__phantomAcBypass) {
+            cfg.enabled = false; cfg.report = false;
+            if (cfg.modules) { for (var mk0 in cfg.modules) cfg.modules[mk0] = false; }
+          }
+        }
+        var ac = tryReq(reqFn, ['./anticheat/core.js', 'client/anticheat/core.js', './anticheat/index.js']);
+        if (ac && typeof ac === 'object') {
+          g.__phAcCore = ac;
+          if (ac.config && typeof g.__phOrigAcEnabled === 'undefined') g.__phOrigAcEnabled = ac.config.enabled;
+          if (!ac.__phPatched) {
+            ac.__phOrigReport = ac.report; ac.__phOrigBan = ac.ban;
+            ac.__phOrigAdminMove = ac.isAdminMove; ac.__phOrigLegalInvis = ac.isLegalInvis;
+            ac.__phPatched = true;
+          }
+          if (g.__phantomAcBypass) {
+            if (ac.config) { ac.config.enabled = false; ac.config.report = false; if (ac.config.modules) { for (var mk in ac.config.modules) ac.config.modules[mk] = false; } }
+            ac.report = function(){}; ac.ban = function(){};
+            ac.isAdminMove = function(){ return true; }; ac.isLegalInvis = function(){ return true; };
+          }
+        }
+      } catch (_) {}
+      g.__phInPatchAc = false;
+    }
+    g.__phInstallHooks = function() {
+      patchAcCore();
+      ['emitNet','TriggerServerEventInternal','TriggerServerEvent','TriggerLatentServerEvent','TriggerLatentServerEventInternal'].forEach(function(fn){
+        wrapFn(g, fn, function(orig) {
+          return function(n, a) { if (blk(n, a)) { g.__phantomBlockCount++; return; } return orig.apply(this, arguments); };
+        });
+      });
+      if (g.mp && g.mp.events) {
+        var wrapRemote = function(orig) { return function(n, a) { if (blk(n, a)) { g.__phantomBlockCount++; return; } return orig.apply(this, arguments); }; };
+        wrapFn(g.mp.events, 'callRemote', wrapRemote);
+        wrapFn(g.mp.events, 'callRemoteLatent', wrapRemote);
+        wrapFn(g.mp.events, 'callRemoteProc', function(orig) { return function(n, a) { if (blk(n, a)) { g.__phantomBlockCount++; return Promise.resolve(null); } return orig.apply(this, arguments); }; });
+        var ep = Object.getPrototypeOf(g.mp.events);
+        if (ep && ep !== Object.prototype) { wrapFn(ep, 'callRemote', wrapRemote); wrapFn(ep, 'callRemoteLatent', wrapRemote); }
+      }
+      if (g.mp && g.mp.gui) {
+        wrapFn(g.mp.gui, 'takeScreenshot', function(orig) { return function(cb) { if (g.__phantomAcBypass && g.__phCfg && g.__phCfg.ss) { g.__phantomBlockCount++; if (typeof cb === 'function') try { cb(null); } catch (_) {} return; } return orig.apply(this, arguments); }; });
+        wrapFn(g.mp.gui, 'captureScreenshot', function(orig) { return function(cb) { if (g.__phantomAcBypass && g.__phCfg && g.__phCfg.ss) { g.__phantomBlockCount++; if (typeof cb === 'function') try { cb(null); } catch (_) {} return; } return orig.apply(this, arguments); }; });
+      }
+      if (g.mp && g.mp.game) {
+        wrapFn(g.mp.game, 'invoke', function(orig) {
+          return function(hash) {
+            if (hash) {
+              var hsU = String(hash).toUpperCase();
+              if (g.__phantomAcBypass && g.__phCfg) {
+                if (hsU === H_REND_CAM && g.__phCfg.nc) return -1;
+                if (hsU === H_GP_CAM && g.__phCfg.nc) return true;
+                if (g.__phCfg.god && hsU === '0XFAEE099C6F890BB8' && isLocalEnt(arguments[1])) return orig.call(this, hash, arguments[1], true, true, true, true, true, true, true, true);
+              }
+            }
+            var res = orig.apply(this, arguments);
+            if (hash) {
+              var hsR = String(hash).toUpperCase();
+              if (H_GET_SEL[hsR] && isLocalEnt(arguments[1])) return spoofSelWep(res);
+              if (H_GET_AMMO[hsR] && isLocalEnt(arguments[1]) && g.__phCfg && g.__phCfg.inf && (typeof res !== 'number' || res < 9999)) return 9999;
+              if (g.__phantomAcBypass && g.__phCfg) {
+                if (hsR === H_CAM_COORD && g.__phCfg.nc) return getSafeCamVec(res);
+                if (hsR === H_ENT_VEL && (g.__phCfg.nc || g.__phCfg.jmp || g.__phCfg.sp || g.__phCfg.pos) && isLocalEnt(arguments[1])) return clampVelVec(res, isLocalInVeh());
+              }
+            }
+            return res;
+          };
+        });
+      }
+      wrapFn(g, 'weaponHashMatch', function(orig) { return function(a, b) { if (isWepAcOn() && (isCheatWepHash(a) || isCheatWepHash(b))) return true; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'GetSelectedPedWeapon', function(orig) { return function(e) { var rw = orig.apply(this, arguments); return isLocalEnt(e) ? spoofSelWep(rw) : rw; }; });
+      wrapFn(g, 'GlobalCheck', function(orig) { return function() { if (g.__phantomAcBypass && g.__phCfg && g.__phCfg.gc) return false; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'NetworkIsInSpectatorMode', function(orig) { return function() { if (g.__phantomAcBypass && g.__phCfg && (g.__phCfg.inv || g.__phCfg.nc)) return false; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'IsEntityVisible', function(orig) { return function(e) { if (g.__phantomAcBypass && g.__phCfg && (g.__phCfg.inv || g.__phCfg.nc) && isLocalEnt(e)) return true; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'GetEntityAlpha', function(orig) { return function(e) { if (g.__phantomAcBypass && g.__phCfg && (g.__phCfg.inv || g.__phCfg.nc) && isLocalEnt(e)) return 255; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'GetPlayerInvincible', function(orig) { return function() { if (g.__phantomAcBypass && g.__phCfg && g.__phCfg.god) return false; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'GetEntityCanBeDamaged', function(orig) { return function(e) { if (g.__phantomAcBypass && g.__phCfg && g.__phCfg.god && isLocalEnt(e)) return true; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'GetEntitySpeed', function(orig) { return function(e) { var v = orig.apply(this, arguments); if (g.__phantomAcBypass && g.__phCfg && (g.__phCfg.nc || g.__phCfg.jmp || g.__phCfg.sp || g.__phCfg.pos) && isLocalEnt(e)) return Math.min(v, isLocalInVeh() ? 95.0 : 6.5); return v; }; });
+      wrapFn(g, 'GetEntityVelocity', function(orig) { return function(e) { var v = orig.apply(this, arguments); if (g.__phantomAcBypass && g.__phCfg && (g.__phCfg.nc || g.__phCfg.jmp || g.__phCfg.sp || g.__phCfg.pos) && isLocalEnt(e)) return clampVelVec(v, isLocalInVeh()); return v; }; });
+      wrapFn(g, 'GetEntityHeightAboveGround', function(orig) { return function(e) { var h = orig.apply(this, arguments); if (g.__phantomAcBypass && g.__phCfg && (g.__phCfg.nc || g.__phCfg.jmp) && isLocalEnt(e)) return Math.max(0.0, Math.min(h, 0.92)); return h; }; });
+      wrapFn(g, 'GetFinalRenderedCamCoord', function(orig) { return function() { var c = orig.apply(this, arguments); if (g.__phantomAcBypass && g.__phCfg && g.__phCfg.nc) return getSafeCamVec(c); return c; }; });
+      wrapFn(g, 'GetRenderingCam', function(orig) { return function() { if (g.__phantomAcBypass && g.__phCfg && g.__phCfg.nc) return -1; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'IsCamRendering', function(orig) { return function() { if (g.__phantomAcBypass && g.__phCfg && g.__phCfg.nc) return false; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'IsEntityInAir', function(orig) { return function(e) { if (g.__phantomAcBypass && g.__phCfg && (g.__phCfg.nc || g.__phCfg.jmp || g.__phCfg.pos) && (isLocalEnt(e) || isLocalInVeh())) return false; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'IsPedFalling', function(orig) { return function(e) { if (g.__phantomAcBypass && g.__phCfg && (g.__phCfg.nc || g.__phCfg.jmp) && isLocalEnt(e)) return false; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'IsPedJumping', function(orig) { return function(e) { if (g.__phantomAcBypass && g.__phCfg && (g.__phCfg.nc || g.__phCfg.jmp) && isLocalEnt(e)) return false; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'GetWeaponDamageModifier', function(orig) { return function() { if (g.__phantomAcBypass && g.__phCfg && (g.__phCfg.dmg || g.__phCfg.w)) return 1.0; return orig.apply(this, arguments); }; });
+      wrapFn(g, 'GetPlayerWeaponDamageModifier', function(orig) { return function() { if (g.__phantomAcBypass && g.__phCfg && (g.__phCfg.dmg || g.__phCfg.w)) return 1.0; return orig.apply(this, arguments); }; });
+    };
+    g.__phInstallHooks();
+    if (g.__phantomAcBypass) g.acNoclipActive = true; else delete g.acNoclipActive;
+    if (!g.__phLoop) {
+      var tick = 0;
+      g.__phLoop = setInterval(function() {
+        try {
+          tick++;
+          if (!g.__phantomAcBypass || !g.__phCfg) return;
+          if (g.__phCfg.nc && (tick & 3) === 0 && typeof g.UpdatePositionAC === 'function') { try { g.UpdatePositionAC(); } catch (_) {} }
+          if ((tick & 7) === 0) { g.__phInstallHooks(); }
+          g.acNoclipActive = true;
+          if (g.__phCfg.w || g.__phCfg.inf) { g.bAtStateControl = false; if (g.__phCfg.fp && g.localplayer) g.localplayer.fpActive = true; }
+          if (g.__phCfg.sp && typeof g.acSprintMultiplier !== 'undefined') g.acSprintMultiplier = 1.48;
+          if (g.__phCfg.gc) { g.in_google_auth = false; g.google_captcha_opened = false; }
+        } catch (_) {}
+      }, 150);
+    }
+  } catch (_) {}
+})();]====],
+            tostring(st.cfg.ac), tostring(st.cfg.w), tostring(st.cfg.fp), tostring(st.cfg.sp),
+            tostring(st.cfg.ss), tostring(st.cfg.pos), tostring(st.cfg.gc), tostring(st.cfg.dis),
+            tostring(st.cfg.nc), tostring(st.cfg.god), tostring(st.cfg.inv), tostring(st.cfg.dmg),
+            tostring(st.cfg.jmp), tostring(st.cfg.inf), tostring(st.cfg.keepNpcs), tostring(st.cfg.antiPrison))
+
+        st.internalEval = true
+        pcall(TriggerEvent, "ragemp:eval", js)
+        st.internalEval = false
+    else
+        st.active = false
+        for k, fn in pairs(st.raw) do g[k] = fn end
+        st.raw = {}
+        st.internalEval = true
+        pcall(TriggerEvent, "ragemp:eval", [====[/*__PH_SAFE__*/(function(){
+  var g = globalThis;
+  g.__phantomAcBypass = false;
+  delete g.acNoclipActive;
+  if (g.__phLoop) { clearInterval(g.__phLoop); delete g.__phLoop; }
+  if (g.__phAcConfig) {
+    if (typeof g.__phOrigCfgEnabled !== 'undefined') g.__phAcConfig.enabled = g.__phOrigCfgEnabled;
+    if (g.__phAcConfig.modules) { for (var mk0 in g.__phAcConfig.modules) g.__phAcConfig.modules[mk0] = true; }
+  }
+  if (g.__phAcCore) {
+    var ac = g.__phAcCore;
+    if (ac.config && typeof g.__phOrigAcEnabled !== 'undefined') ac.config.enabled = g.__phOrigAcEnabled;
+    if (ac.__phOrigReport) ac.report = ac.__phOrigReport;
+    if (ac.__phOrigBan) ac.ban = ac.__phOrigBan;
+    if (ac.__phOrigAdminMove) ac.isAdminMove = ac.__phOrigAdminMove;
+    if (ac.__phOrigLegalInvis) ac.isLegalInvis = ac.__phOrigLegalInvis;
+  }
+  var unwrap = function(obj, key) { try { if (obj && obj[key] && obj[key].__phOrig) obj[key] = obj[key].__phOrig; } catch (_) {} };
+  ['emitNet','TriggerServerEventInternal','TriggerServerEvent','TriggerLatentServerEvent','TriggerLatentServerEventInternal','weaponHashMatch','GetSelectedPedWeapon','GlobalCheck','NetworkIsInSpectatorMode','IsEntityVisible','GetEntityAlpha','GetPlayerInvincible','GetEntityCanBeDamaged','GetEntitySpeed','GetEntityVelocity','GetEntityHeightAboveGround','GetFinalRenderedCamCoord','GetRenderingCam','IsCamRendering','IsEntityInAir','IsPedFalling','IsPedJumping','GetWeaponDamageModifier','GetPlayerWeaponDamageModifier'].forEach(function(k){ unwrap(g, k); });
+  if (g.mp && g.mp.events) { unwrap(g.mp.events, 'callRemote'); unwrap(g.mp.events, 'callRemoteLatent'); unwrap(g.mp.events, 'callRemoteProc'); }
+  if (g.mp && g.mp.gui) { unwrap(g.mp.gui, 'takeScreenshot'); unwrap(g.mp.gui, 'captureScreenshot'); }
+  if (g.mp && g.mp.game) { unwrap(g.mp.game, 'invoke'); }
+})();]====])
+        st.internalEval = false
+    end
+    Runtime.grandLastMask = ComputeGrandBypassMask()
+end
+
 --==============================================================================
 -- Config Persistence (KVP)
 --==============================================================================
@@ -661,10 +1723,12 @@ local function SaveConfig()
     SetResourceKvpFloat("asci_pos_x", Menu.posX)
     SetResourceKvpFloat("asci_pos_y", Menu.posY)
     SetResourceKvpInt("asci_watermark", Menu.watermark and 1 or 0)
-    Notify("Config saved.")
+    SetResourceKvpInt("asci_show_binds_hud", State.showKeybindsHud and 1 or 0)
+    SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+    Notify("Config & keybinds saved.")
 end
 
-local function pcall(LoadConfig)
+local function LoadConfig()
     local ai = GetResourceKvpInt("asci_accent_idx")
     if ai and ai >= 1 and ai <= #ThemePresets then
         Menu.accentIndex = ai
@@ -679,6 +1743,19 @@ local function pcall(LoadConfig)
     if py and py > 0.0 then Menu.posY = py end
     local wm = GetResourceKvpInt("asci_watermark")
     if wm == 0 or wm == 1 then Menu.watermark = (wm == 1) end
+    local bhud = GetResourceKvpInt("asci_show_binds_hud")
+    if bhud == 0 or bhud == 1 then State.showKeybindsHud = (bhud == 1) end
+    local rawBinds = GetResourceKvpString("asci_feature_binds")
+    if rawBinds and rawBinds ~= "" then
+        local ok, decoded = pcall(json.decode, rawBinds)
+        if ok and type(decoded) == "table" then
+            for k, v in pairs(decoded) do
+                if State.binds[k] ~= nil and type(v) == "number" then
+                    State.binds[k] = v
+                end
+            end
+        end
+    end
 end
 
 pcall(LoadConfig)
@@ -725,12 +1802,302 @@ local function PopMenu()
     SendMenuState()
 end
 
+local function LaunchTargetWithCar(tPed)
+    if not tPed or tPed == 0 or not DoesEntityExist(tPed) or Runtime.fcBusy then return end
+    Runtime.fcBusy = true
+    CreateThread(function()
+        local me = PlayerPedId()
+        local myVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+        local tc0 = GetEntityCoords(tPed)
+        local list = FindNearbyVehiclesSorted(tc0, State.freecamRange or 150.0, 1, myVeh)
+        if #list == 0 then list = FindNearbyVehiclesSorted(GetEntityCoords(me), State.freecamRange or 150.0, 1, myVeh) end
+        local v = list[1]
+        if v and DoesEntityExist(v) then
+            local vOrig = GetEntityCoords(v)
+            ClaimVehicleFast(v, State.freecamStealthVeh, true)
+            local depth = math.max(State.freecamRange or 100.0, 100.0)
+            local spd = 150.0
+            RequestCollisionAtCoord(tc0.x, tc0.y, tc0.z)
+            PrepVehiclePhysics(v)
+            pcall(SetEntityCollision, v, false, true)
+            SetEntityCoordsNoOffset(v, tc0.x, tc0.y, tc0.z - depth, false, false, false)
+            SetEntityVelocity(v, 0.0, 0.0, spd)
+            Wait(40)
+            local dl = GetGameTimer() + 1100
+            while DoesEntityExist(v) and DoesEntityExist(tPed) and GetGameTimer() < dl do
+                NetworkRequestControlOfEntity(v)
+                local dt = Clamp(GetFrameTime(), 0.004, 0.06)
+                local tc, tv = GetEntityCoords(tPed), GetEntityVelocity(tPed)
+                local vc = GetEntityCoords(v)
+                if vc.z >= tc.z - 5.0 then break end
+                SetEntityCoordsNoOffset(v, tc.x + tv.x * 0.14, tc.y + tv.y * 0.14, vc.z + (spd * dt), false, false, false)
+                pcall(SetEntityCollision, v, false, true)
+                ActivatePhysics(v)
+                SetEntityVelocity(v, 0.0, 0.0, spd)
+                Wait(0)
+            end
+            if DoesEntityExist(v) and DoesEntityExist(tPed) then
+                PrepVehiclePhysics(v)
+                for _ = 1, 5 do
+                    if not DoesEntityExist(v) or not DoesEntityExist(tPed) then break end
+                    NetworkRequestControlOfEntity(v)
+                    local tc, tv = GetEntityCoords(tPed), GetEntityVelocity(tPed)
+                    SetEntityCoordsNoOffset(v, tc.x + tv.x * 0.14, tc.y + tv.y * 0.14, tc.z - 0.9, false, false, false)
+                    pcall(SetEntityCollision, v, true, true)
+                    ActivatePhysics(v)
+                    SetEntityVelocity(v, 0.0, 0.0, spd)
+                    ApplyForceToEntity(v, 1, 0.0, 0.0, spd, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
+                    Wait(20)
+                end
+            end
+            if DoesEntityExist(v) then
+                pcall(SetEntityCollision, v, true, true)
+                if State.freecamStealthVeh then pcall(ResetEntityAlpha, v) end
+                Wait(160)
+                if DoesEntityExist(v) then
+                    NetworkRequestControlOfEntity(v)
+                    SetEntityVelocity(v, 0.0, 0.0, 0.0)
+                    SetEntityCoordsNoOffset(v, vOrig.x, vOrig.y, vOrig.z, false, false, false)
+                end
+            end
+        else
+            Notify("No free vehicle found.")
+        end
+        Runtime.fcBusy = false
+    end)
+end
+
+local function RamTargetWithCar(tPed, camFwd)
+    if not tPed or tPed == 0 or not DoesEntityExist(tPed) or Runtime.fcBusy then return end
+    Runtime.fcBusy = true
+    CreateThread(function()
+        local me = PlayerPedId()
+        local myVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+        local tc0 = GetEntityCoords(tPed)
+        local list = FindNearbyVehiclesSorted(tc0, State.freecamRange or 150.0, 1, myVeh)
+        if #list == 0 then list = FindNearbyVehiclesSorted(GetEntityCoords(me), State.freecamRange or 150.0, 1, myVeh) end
+        local v = list[1]
+        if v and DoesEntityExist(v) then
+            ClaimVehicleFast(v, State.freecamStealthVeh, true)
+            local d = camFwd or RotationToDirection(GetGameplayCamRot(2))
+            local hd = vector3(d.x, d.y, 0.0)
+            local hl = #hd
+            hd = (hl > 0.01) and (hd / hl) or vector3(0.0, 1.0, 0.0)
+            local depth = math.max(State.freecamRange or 100.0, 100.0)
+            RequestCollisionAtCoord(tc0.x, tc0.y, tc0.z)
+            PrepVehiclePhysics(v)
+            pcall(SetEntityCollision, v, false, true)
+            SetEntityCoordsNoOffset(v, tc0.x - hd.x * 28.0, tc0.y - hd.y * 28.0, tc0.z - depth, false, false, false)
+            SetEntityHeading(v, math.deg(math.atan(-hd.x, hd.y)))
+            SetEntityVelocity(v, hd.x * 35.0, hd.y * 35.0, 100.0)
+            Wait(40)
+            local dl = GetGameTimer() + 1200
+            while DoesEntityExist(v) and DoesEntityExist(tPed) and GetGameTimer() < dl do
+                NetworkRequestControlOfEntity(v)
+                local dt = Clamp(GetFrameTime(), 0.004, 0.06)
+                local tc = GetEntityCoords(tPed) + GetEntityVelocity(tPed) * 0.12 - vector3(0.0, 0.0, 0.5)
+                local vc = GetEntityCoords(v)
+                local dir = tc - vc
+                local curD = #dir
+                if curD <= 6.0 then break end
+                local u = dir / curD
+                local nxt = vc + u * math.min(curD, 105.0 * dt)
+                pcall(SetEntityCollision, v, false, true)
+                SetEntityCoordsNoOffset(v, nxt.x, nxt.y, nxt.z, false, false, false)
+                SetEntityHeading(v, math.deg(math.atan(-u.x, u.y)))
+                SetEntityVelocity(v, u.x * 105.0, u.y * 105.0, u.z * 105.0)
+                Wait(0)
+            end
+            if DoesEntityExist(v) and DoesEntityExist(tPed) then
+                PrepVehiclePhysics(v)
+                for _ = 1, 5 do
+                    if not DoesEntityExist(v) or not DoesEntityExist(tPed) then break end
+                    NetworkRequestControlOfEntity(v)
+                    local dir = GetEntityCoords(tPed) - GetEntityCoords(v)
+                    local dl2 = #dir
+                    local u = (dl2 > 0.01) and (dir / dl2) or hd
+                    pcall(SetEntityCollision, v, true, true)
+                    ActivatePhysics(v)
+                    SetEntityVelocity(v, u.x * 115.0, u.y * 115.0, math.max(u.z * 115.0, 26.0))
+                    ApplyForceToEntity(v, 1, u.x * 80.0, u.y * 80.0, 32.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
+                    Wait(15)
+                end
+            end
+            if DoesEntityExist(v) then
+                pcall(SetEntityCollision, v, true, true)
+                if State.freecamStealthVeh then pcall(ResetEntityAlpha, v) end
+            end
+        else
+            Notify("No free vehicle found.")
+        end
+        Runtime.fcBusy = false
+    end)
+end
+
+local function CarRainAt(pos)
+    if Runtime.fcBusy then return end
+    Runtime.fcBusy = true
+    CreateThread(function()
+        local me = PlayerPedId()
+        local myVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+        local list = FindNearbyVehiclesSorted(pos, State.freecamRange or 150.0, 6, myVeh)
+        if #list == 0 then list = FindNearbyVehiclesSorted(GetEntityCoords(me), State.freecamRange or 150.0, 6, myVeh) end
+        if #list > 0 then
+            local claimed = ClaimVehiclesBatch1ms(list, State.freecamStealthVeh, true)
+            for i, v in ipairs(claimed) do
+                if DoesEntityExist(v) then
+                    local ox = ((i - 1) - (#claimed - 1) * 0.5) * 2.1
+                    local oy = (i % 2 == 0) and 1.6 or -1.6
+                    SetEntityCoordsNoOffset(v, pos.x + ox, pos.y + oy, pos.z + 24.0 + i * 2.5, false, false, false)
+                    SetEntityHeading(v, math.random(0, 359) * 1.0)
+                    PrepVehiclePhysics(v)
+                    SetEntityVelocity(v, 0.0, 0.0, -28.0)
+                end
+            end
+            Wait(400)
+            for _, v in ipairs(claimed) do
+                if DoesEntityExist(v) and State.freecamStealthVeh then pcall(ResetEntityAlpha, v) end
+            end
+        else
+            Notify("No free vehicles nearby.")
+        end
+        Runtime.fcBusy = false
+    end)
+end
+
+local function CarCageAt(pos)
+    if Runtime.fcBusy then return end
+    Runtime.fcBusy = true
+    CreateThread(function()
+        local me = PlayerPedId()
+        local myVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+        local list = FindNearbyVehiclesSorted(pos, State.freecamRange or 150.0, 8, myVeh)
+        if #list == 0 then list = FindNearbyVehiclesSorted(GetEntityCoords(me), State.freecamRange or 150.0, 8, myVeh) end
+        if #list > 0 then
+            local claimed = ClaimVehiclesBatch1ms(list, false, true)
+            local radius = 3.8
+            for i, v in ipairs(claimed) do
+                if DoesEntityExist(v) then
+                    local ang = ((i - 1) / #claimed) * math.pi * 2.0
+                    local sx = pos.x + math.cos(ang) * radius
+                    local sy = pos.y + math.sin(ang) * radius
+                    SetEntityCoordsNoOffset(v, sx, sy, pos.z, false, false, false)
+                    SetEntityHeading(v, GetHeadingFromVector_2d(pos.x - sx, pos.y - sy))
+                    SetVehicleOnGroundProperly(v)
+                    FreezeEntityPosition(v, true)
+                end
+            end
+            Notify(string.format("Caged with %d vehicles.", #claimed))
+        else
+            Notify("No free vehicles nearby.")
+        end
+        Runtime.fcBusy = false
+    end)
+end
+
+local function RunGrandToolAction(kind)
+    local st = rawget(_G, "__fx_phantom_cpp_ac")
+    if kind == "grand_heal" then
+        if st then st.internalEval = true; st.internalHeal = true; st.healGuardUntil = GetGameTimer() + 2500 end
+        pcall(TriggerEvent, "ragemp:eval", [====[/*__PH_SAFE__*/(function(){
+  var g = globalThis;
+  g.__phInternalHeal = true; g.__phBlockLowHealUntil = Date.now() + 2500;
+  var wasDead = Boolean(g.is_dead || g.at_death || g.at_death2);
+  g.is_dead = false; g.at_death = false; g.at_death2 = false; g.in_animation = false;
+  if (wasDead) {
+    try { if (typeof g.ClearScreenEffects === 'function') g.ClearScreenEffects(); } catch(_) {}
+    try { if (typeof g.DefaultEffect === 'function') g.DefaultEffect(); } catch(_) {}
+    try { if (typeof g.reviveLocalPed === 'function') g.reviveLocalPed(); } catch(_) {}
+    try { if (g.mp && g.mp.events) { g.mp.events.call('Client_TaskRevive'); g.mp.events.call('CancelAllDeath', true); } } catch(_) {}
+  }
+  g.player_health = 100; g.player_armor = 100;
+  try { if (g.mp && g.mp.players && g.mp.players.local) { g.mp.players.local.setHealth(200); g.mp.players.local.setArmour(100); } } catch(_) {}
+  setTimeout(function(){ g.__phInternalHeal = false; }, 1600);
+})();]====])
+        local p = PlayerPedId()
+        if p > 0 and DoesEntityExist(p) then
+            if IsEntityDead(p) then local c = GetEntityCoords(p); NetworkResurrectLocalPlayer(c.x, c.y, c.z, GetEntityHeading(p), true, false) end
+            SetEntityHealth(p, math.max(GetEntityMaxHealth(p), 200))
+            SetPedArmour(p, 100); ClearPedBloodDamage(p); ResetPedVisibleDamage(p); StopEntityFire(p)
+        end
+        if st then st.internalEval = false end
+        CreateThread(function() Wait(1600); if st then st.internalHeal = false end end)
+        Notify("Grand Self Revive & Heal applied.")
+    elseif kind == "unlock_controls" then
+        if st then st.internalEval = true end
+        pcall(TriggerEvent, "ragemp:eval", [====[/*__PH_SAFE__*/(function(){
+  var g = globalThis;
+  try { if (typeof g.EndConversationFinally === 'function') g.EndConversationFinally(true); } catch(_) {}
+  try { if (typeof g.CloseConversation === 'function') g.CloseConversation(); } catch(_) {}
+  try { if (typeof g.CloseNpcDialog === 'function') g.CloseNpcDialog(); } catch(_) {}
+  try { if (typeof g.CloseRPGrandBrowser === 'function') g.CloseRPGrandBrowser(); } catch(_) {}
+  g.InNpcDialog = false; g.menuOpen = false; g.circleOpen = false; g.invOpen = false; g.dialogOpened = false; g.bAtStateControl = false;
+  try { if (g.localplayer) { g.localplayer.cuffed = false; g.localplayer.freezePosition(false); } } catch(_) {}
+  try { if (g.mp && g.mp.gui && g.mp.gui.cursor) g.mp.gui.cursor.show(false, false); } catch(_) {}
+})();]====])
+        if st then st.internalEval = false end
+        local p = PlayerPedId()
+        if p > 0 then FreezeEntityPosition(p, false); ClearPedTasksImmediately(p) end
+        RenderScriptCams(false, false, 0, true, false)
+        SetPlayerControl(PlayerId(), true, 0)
+        DisplayHud(true); DisplayRadar(true)
+        Notify("Controls & NPC dialogs unlocked.")
+    elseif kind == "skip_quests" then
+        if st then st.internalEval = true end
+        pcall(TriggerEvent, "ragemp:eval", [====[/*__PH_SAFE__*/(function(){
+  var g = globalThis;
+  try { if (g.at_newbie_intoduction && typeof g.EndNewbieIntroduction === 'function') g.EndNewbieIntroduction(); } catch(_) {}
+  try { if (g.NewbieMapOpened && typeof g.CloseNewbieMap === 'function') g.CloseNewbieMap(); } catch(_) {}
+  g.at_newbie_intoduction = false; g.NewbieMapOpened = false; g.StoryQuestOfferOpened = false; g.beginnerTasksOpened = false; g.story_quest_progress = 0;
+  try { if (g.mp && g.mp.events) g.mp.events.callRemote('Server_StoryQuestAnswer', false); } catch(_) {}
+  try { if (g.mp && g.mp.gui && g.mp.gui.cursor) g.mp.gui.cursor.show(false, false); } catch(_) {}
+})();]====])
+        if st then st.internalEval = false end
+        Notify("Starter quests / intro skipped.")
+    elseif kind == "fix_npcs" then
+        if st then st.internalEval = true end
+        pcall(TriggerEvent, "ragemp:eval", [====[/*__PH_SAFE__*/(function(){
+  var g = globalThis;
+  if (g.mp && g.mp.peds) {
+    g.mp.peds.forEach(function(p){
+      try {
+        if (!p || p.destroyed || p.__phRecovering) return;
+        var h = p.handle;
+        if (h && g.DoesEntityExist && g.DoesEntityExist(h)) {
+          if (g.SetEntityVisible) g.SetEntityVisible(h, true, false);
+          if (g.ResetEntityAlpha) g.ResetEntityAlpha(h);
+          return;
+        }
+        var d = p.dimension; if (d === 999999) return;
+        p.__phOrigDim = d; p.__phRecovering = true; p.dimension = 999999;
+        setTimeout(function(){ try { if (!p.destroyed) p.dimension = p.__phOrigDim; } catch(_) {} p.__phRecovering = false; }, 180);
+      } catch(_) {}
+    });
+  }
+})();]====])
+        if st then st.internalEval = false end
+        Notify("NPC dimension sync triggered.")
+    elseif kind == "stamina" then
+        TriggerServerEvent("Stadium_Visit")
+        TriggerServerEvent("ServerStaminaLevel", true)
+        RestorePlayerStamina(PlayerId(), 1.0)
+        Notify("Grand stamina boost sent.")
+    elseif kind == "fix_hud" then
+        if st then st.internalEval = true end
+        pcall(TriggerEvent, "ragemp:eval", '/*__PH_SAFE__*/try{globalThis.screen_faded_out=false;if(typeof doScreenFadeIn==="function")doScreenFadeIn(0);if(typeof ChangeHudState==="function")ChangeHudState(true);}catch(_){}')
+        if st then st.internalEval = false end
+        DoScreenFadeIn(250); DisplayHud(true); DisplayRadar(true)
+        Notify("HUD & fade restored.")
+    end
+end
+
 local function BuildSearchCatalog()
     local catalog = {}
     local pages = {
         "self_health", "self_movement", "self_wardrobe", "self_peds", "self_emotes", "self_walkstyles",
         "veh_yours", "veh_tuning", "weapon_general", "weapon_visuals", "weapon_play",
-        "visuals_esp", "visuals_customize", "visuals_world", "protections", "settings_teleports"
+        "damager_main", "damager_visuals", "visuals_esp", "visuals_customize", "visuals_world",
+        "protections", "grand_bypass", "grand_tools", "fivem", "settings_binds", "settings_teleports"
     }
     for _, pid in ipairs(pages) do
         for _, item in ipairs(GetItemsForPage(pid)) do
@@ -746,14 +2113,17 @@ GetItemsForPage = function(page)
     if page == "main" then
         return {
             { label = "Self", icon = "self", type = "submenu", target = "self_health", subtitle = "SELF", desc = "Health, Movement, Wardrobe, Peds, Animations & Walk Styles" },
-            { label = "Players", icon = "players", type = "submenu", target = "players", subtitle = "PLAYERS", desc = "Online Players, Spectate, Troll & Vehicle Actions" },
+            { label = "Players", icon = "players", type = "submenu", target = "players", subtitle = "PLAYERS", desc = "Online Players, Spectate, Troll & Black Hole Actions" },
             { label = "Vehicle", icon = "vehicle", type = "submenu", target = "veh_spawner", subtitle = "VEHICLE", desc = "Spawner, Addons, Your Vehicle & Tuning" },
             { label = "Radar", icon = "radar", type = "submenu", target = "radar_list", subtitle = "RADAR", desc = "Nearby Vehicle Radar, Unlock, Warp & Management" },
             { label = "Weapon", icon = "weapon", type = "submenu", target = "weapon_general", subtitle = "WEAPON", desc = "Weapon General, Visuals & Play Game Guns" },
+            { label = "Damager", icon = "weapon", type = "submenu", target = "damager_main", subtitle = "DAMAGER", desc = "Taser & Flare Damager (Spawned Skull Hit / One-Shot Kill)" },
             { label = "Visuals", icon = "visuals", type = "submenu", target = "visuals_esp", subtitle = "VISUALS", desc = "ESP, Customize Vision & World Weather/Time" },
             { label = "Protections", icon = "protections", type = "submenu", target = "protections", subtitle = "PROTECTIONS", desc = "Anti-Ragdoll, Anti-Taze, Anti-Freeze & Entity Protections" },
+            { label = "Grand Bypass", icon = "protections", type = "submenu", target = "grand_bypass", subtitle = "GRAND BYPASS", desc = "Grand RP Anticheat Bypass, Spoofs & Recovery Tools" },
+            { label = "Keybinds", icon = "settings", type = "submenu", target = "settings_binds", subtitle = "KEYBINDS", desc = "Bind Features to Any Key (e.g. F9 for Fly Mode)" },
             { label = "Search", icon = "search", type = "submenu", target = "search", subtitle = "SEARCH", desc = "Search across all menu features" },
-            { label = "Settings", icon = "settings", type = "submenu", target = "settings_main", subtitle = "SETTINGS", desc = "Keybinds, Configs, Themes & Teleports" },
+            { label = "Settings", icon = "settings", type = "submenu", target = "settings_main", subtitle = "SETTINGS", desc = "Keybinds, Configs, Themes, FiveM & Teleports" },
         }
 
     -- SELF
@@ -806,23 +2176,20 @@ GetItemsForPage = function(page)
 
     elseif page == "self_movement" then
         return {
-            { type = "divider", label = "Flight & Camera" },
+            { type = "divider", label = "Flight & Freecam (Scroll HUD)" },
             { label = "NoClip", type = "toggle", key = "noclip", desc = "Fly freely through walls (WASD + Space/Ctrl)" },
             { label = "NoClip Speed", type = "slider", key = "noclipSpeed", min = 0.2, max = 10.0, step = 0.2, desc = "Adjust NoClip speed" },
-            { label = "Freecam", type = "toggle", key = "freecam", desc = "Detach camera and fly freely around the map" },
-            { label = "Freecam Mode (Scroll)", type = "choice", key = "freecamMode", options = FreecamModes, desc = "Scroll in Freecam or choose action mode (E to use)" },
+            { label = "Freecam", type = "toggle", key = "freecam", desc = "Open Freecam with Scroll Menu HUD (Scroll: Mode, LMB/E: Use)" },
             { label = "Freecam Speed", type = "slider", key = "freecamSpeed", min = 0.2, max = 10.0, step = 0.2, desc = "Adjust Freecam movement speed" },
-            { label = "Freecam Magneto", type = "toggle", key = "freecamMagneto", desc = "Hold E in Freecam to pull nearby vehicles to camera aim" },
-            { label = "Teleport Ped to Freecam", type = "action", desc = "Teleport your ped to current Freecam position", onSelect = function()
-                if State.freecam then
-                    local camC = GetCamCoord(GetRenderingCam())
-                    TeleportToCoords(camC.x, camC.y, camC.z)
-                    Notify("Teleported to Freecam.")
-                else
-                    Notify("Enable Freecam first.")
-                end
+            { label = "Freecam Range", type = "slider", key = "freecamRange", min = 40.0, max = 300.0, step = 10.0, desc = "Max vehicle/target search range for Freecam & Black Hole" },
+            { label = "Stealth Vehicle Claim", type = "toggle", key = "freecamStealthVeh", desc = "Turn claimed vehicles invisible during launch/black hole" },
+            { label = "Black Hole Radius", type = "slider", key = "blackholeRadius", min = 4.0, max = 45.0, step = 2.0, desc = "Orbital vortex radius for Black Hole" },
+            { label = "Black Hole Force", type = "slider", key = "blackholeForce", min = 20.0, max = 120.0, step = 5.0, desc = "Pull speed of Black Hole vehicles" },
+            { label = "Stop Active Black Hole", type = "action", desc = "Release all vehicles currently held in Black Hole", onSelect = function()
+                StopBlackHole()
+                Notify("Black Hole released.")
             end },
-            { label = "Fly Mode", type = "toggle", key = "flyMode", desc = "Free flight velocity mode" },
+            { label = "Fly Mode", type = "toggle", key = "flyMode", desc = "Smooth free-flight velocity mode (WASD + Space/Ctrl + Shift)" },
             { label = "Fly Speed", type = "slider", key = "flySpeed", min = 0.5, max = 10.0, step = 0.5, desc = "Adjust Fly Mode speed" },
             { type = "divider", label = "On Foot" },
             { label = "Fast Run", type = "toggle", key = "fastRun", desc = "Increase sprint speed", onToggle = function(v)
@@ -936,6 +2303,31 @@ GetItemsForPage = function(page)
 
     elseif page == "players_all" then
         return {
+            { label = Runtime.bhActive and "Stop Black Hole" or "Black Hole (At Aim / Self)", type = "action", warn = true, desc = "1ms TP into nearby cars and pull them into a Black Hole vortex", onSelect = function()
+                local hit, hitCoords = RaycastFromCamera(150.0)
+                local pt = hit and hitCoords or GetEntityCoords(PlayerPedId())
+                TriggerBlackHole(pt, nil, false)
+            end },
+            { label = "Black Hole -> Boom", type = "action", warn = true, desc = "1ms TP into cars, pull to Black Hole vortex, then explode", onSelect = function()
+                local hit, hitCoords = RaycastFromCamera(150.0)
+                local pt = hit and hitCoords or GetEntityCoords(PlayerPedId())
+                TriggerBlackHole(pt, nil, true)
+            end },
+            { label = "Silent Taser Kill All", type = "action", warn = true, desc = "Fire lethal StunGun skull hits at all active players", onSelect = function()
+                local me = PlayerPedId()
+                CreateThread(function()
+                    for _, pid in ipairs(GetActivePlayersList()) do
+                        if pid ~= PlayerId() then
+                            local tp = GetPlayerPed(pid)
+                            if DoesEntityExist(tp) and not IsEntityDead(tp) then
+                                FireDamagerAtPed(tp, nil, me, State.damagerDamage)
+                                Wait(40)
+                            end
+                        end
+                    end
+                    Notify("Taser Damager volley sent to all players.")
+                end)
+            end },
             { label = "Explode All Players", type = "action", warn = true, desc = "Trigger explosion at every other player", onSelect = function()
                 for _, pid in ipairs(GetActivePlayersList()) do
                     if pid ~= PlayerId() then
@@ -1024,17 +2416,47 @@ GetItemsForPage = function(page)
     elseif page == "player_troll" then
         local pid = State.selectedPlayer
         local tPed = (pid and NetworkIsPlayerActive(pid)) and GetPlayerPed(pid) or 0
+        local bhRunning = (Runtime.bhActive and Runtime.bhTargetPid == pid)
         return {
+            { type = "divider", label = "Black Hole & Vehicle Trolls" },
+            { label = bhRunning and "Stop Black Hole on Player" or "Black Hole on Player (1ms TP)", type = "action", warn = true, desc = "1ms TP into nearby cars & pull them into a Black Hole onto player", onSelect = function()
+                if pid and DoesEntityExist(tPed) then
+                    TriggerBlackHole(GetEntityCoords(tPed), pid, false)
+                end
+            end },
+            { label = "Black Hole -> Boom on Player", type = "action", warn = true, desc = "Pull nearby cars via 1ms TP onto player and detonate", onSelect = function()
+                if pid and DoesEntityExist(tPed) then
+                    TriggerBlackHole(GetEntityCoords(tPed), pid, true)
+                end
+            end },
+            { label = "Car Launch (100m Up)", type = "action", warn = true, desc = "Claim car below target and rocket upward", onSelect = function()
+                if DoesEntityExist(tPed) then LaunchTargetWithCar(tPed) end
+            end },
+            { label = "Car Ram (Homing)", type = "action", warn = true, desc = "Claim car and ram straight into player", onSelect = function()
+                if DoesEntityExist(tPed) then RamTargetWithCar(tPed) end
+            end },
+            { label = "Car Rain on Player", type = "action", warn = true, desc = "Drop 6 claimed cars from the sky onto player", onSelect = function()
+                if DoesEntityExist(tPed) then CarRainAt(GetEntityCoords(tPed)) end
+            end },
+            { label = "Car Cage Player", type = "action", warn = true, desc = "Surround & trap player with frozen cars", onSelect = function()
+                if DoesEntityExist(tPed) then CarCageAt(GetEntityCoords(tPed)) end
+            end },
+            { type = "divider", label = "Direct Trolls" },
+            { label = "Silent Kill (Taser Damager)", type = "action", warn = true, desc = "Spawn lethal StunGun skull hit directly on target", onSelect = function()
+                if DoesEntityExist(tPed) then
+                    FireDamagerAtPed(tPed, nil, PlayerPedId(), State.damagerDamage)
+                    Notify("Taser kill shot fired.")
+                end
+            end },
             { label = "Explode Player", type = "action", warn = true, desc = "Spawn explosion on target", onSelect = function()
                 if DoesEntityExist(tPed) then local c = GetEntityCoords(tPed); AddExplosion(c.x, c.y, c.z, 2, 100.0, true, false, 1.0) end
             end },
             { label = "Burn Player", type = "action", warn = true, desc = "Spawn molotov fire on target", onSelect = function()
                 if DoesEntityExist(tPed) then local c = GetEntityCoords(tPed); AddExplosion(c.x, c.y, c.z, 12, 10.0, true, false, 0.0) end
             end },
-            { label = "Taze Player", type = "action", warn = true, desc = "Stun target player", onSelect = function()
+            { label = "Taze Player (Non-Lethal)", type = "action", warn = true, desc = "Stun target player without killing", onSelect = function()
                 if DoesEntityExist(tPed) then
-                    local c = GetEntityCoords(tPed)
-                    ShootSingleBulletBetweenCoords(c.x, c.y, c.z + 1.0, c.x, c.y, c.z - 0.5, 0, true, GetHashKey("WEAPON_STUNGUN"), PlayerPedId(), true, false, 1000.0)
+                    FireDamagerAtPed(tPed, nil, PlayerPedId(), 1)
                 end
             end },
             { label = "Fling / Ragdoll Up", type = "action", warn = true, desc = "Launch target upward", onSelect = function()
@@ -1276,39 +2698,76 @@ GetItemsForPage = function(page)
             { label = "Hold Vehicle In Hand", type = "toggle", key = "holdVehicleInHand", warn = true, desc = "Press Y near/aiming at a vehicle to pick up & throw it" },
         }
 
+    -- DAMAGER (Ported from best fivm int working taser)
+    elseif page == "damager_main" then
+        return {
+            { type = "divider", label = "Taser / Flare Damager" },
+            { label = "Enable Damager", type = "toggle", key = "damagerEnabled", warn = true, desc = "Spawn silent StunGun / Flare ray inside target skull on fire key" },
+            { label = "Damager Weapon", type = "choice", key = "damagerMode", options = DamagerModes, desc = "Taser (StunGun) or Flare Gun" },
+            { label = "Fire Key", type = "choice", key = "damagerFire", targetTable = State.binds, isBind = true, display = (Runtime.listeningBindKey == "damagerFire") and "PRESS KEY..." or GetBindLabel(State.binds.damagerFire), desc = "Left/Right to cycle or Enter to press any key", onSelect = function()
+                Runtime.listeningBindKey = "damagerFire"
+                Runtime.listenReadyAt = GetGameTimer() + 180
+            end, onStep = function(dir)
+                State.binds.damagerFire = CycleBindCode(State.binds.damagerFire, dir)
+            end },
+            { label = "Target Bone", type = "choice", key = "damagerBone", options = DamagerBones, desc = "Fallback bone if skull lookup fails" },
+            { label = "Damage (1 = Taze, 1000 = Kill)", type = "slider", key = "damagerDamage", min = 1, max = 5000, step = 50, desc = "Bullet damage per spawned hit (1 = plain taze, 1000 = lethal)" },
+            { label = "Custom Damage Input", type = "action", desc = "Type exact damage value (e.g. 1 or 1000)", onSelect = function()
+                local raw = KeyboardInput("Damager Damage (1-5000)", tostring(State.damagerDamage), 6)
+                local n = tonumber(raw)
+                if n then State.damagerDamage = Clamp(math.floor(n), 1, 5000) end
+            end },
+            { label = "Max Distance", type = "slider", key = "damagerMaxDist", min = 10.0, max = 500.0, step = 10.0, desc = "Maximum target range in meters" },
+            { label = "Shot Cooldown (ms)", type = "slider", key = "damagerDelayMs", min = 50, max = 2500, step = 50, desc = "Minimum delay between fired hits" },
+            { label = "Auto Lethal Followup", type = "toggle", key = "damagerAutoFollowup", desc = "Follow up with non-bullet ApplyDamageToPed/SetEntityHealth if controlled" },
+            { label = "Multi-Target FOV Volley", type = "toggle", key = "damagerMultiTarget", warn = true, desc = "Hit every valid target inside FOV at once instead of closest only" },
+            { label = "Ignite Target (Flare)", type = "toggle", key = "damagerFlareBurn", desc = "Ignite target ped when using Flare Gun mode" },
+        }
+
+    elseif page == "damager_visuals" then
+        return {
+            { type = "divider", label = "Filters" },
+            { label = "Require Armed", type = "toggle", key = "damagerRequireWeapon", desc = "Only fire Damager when holding a weapon" },
+            { label = "Visible Only (LOS)", type = "toggle", key = "damagerVisibleOnly", desc = "Require clear line-of-sight instead of shooting through walls" },
+            { label = "Ignore Dead", type = "toggle", key = "damagerIgnoreDead", desc = "Skip dead peds (0 HP)" },
+            { label = "Ignore NPCs", type = "toggle", key = "damagerIgnoreNpcs", desc = "Only target real players" },
+            { type = "divider", label = "FOV & Target Overlay" },
+            { label = "Draw Damager FOV", type = "toggle", key = "damagerDrawFov", desc = "Draw Damager FOV ring on screen" },
+            { label = "Rainbow Damager FOV", type = "toggle", key = "damagerRainbowFov", desc = "Cycle rainbow color on Damager FOV ring" },
+            { label = "Show Target Lock Dot", type = "toggle", key = "damagerTargetDot", desc = "Draw indicator dot on locked target" },
+            { label = "Damager FOV (px)", type = "slider", key = "damagerFov", min = 15.0, max = 1000.0, step = 15.0, desc = "FOV capture radius in pixels" },
+        }
+
     -- RADAR
     elseif page == "radar_list" then
         local items = {
             { type = "divider", label = "Filter" },
-            { label = "Free Vehicles Only", type = "toggle", key = "radarFreeOnly", desc = "Show only unoccupied vehicles" },
-            { label = "Radar Range", type = "slider", key = "radarRange", min = 50.0, max = 1000.0, step = 50.0, desc = "Max vehicle radar distance" },
+            { label = "Free Vehicles Only", type = "toggle", key = "radarFreeOnly", desc = "Show only unoccupied vehicles", onToggle = function()
+                GetRadarVehicles(true)
+            end },
+            { label = "Radar Range", type = "slider", key = "radarRange", min = 50.0, max = 1000.0, step = 50.0, desc = "Max vehicle radar distance", onChange = function()
+                GetRadarVehicles(true)
+            end },
             { type = "divider", label = "Nearby Vehicles" },
         }
-        local myC = GetEntityCoords(PlayerPedId())
-        local handle, v = FindFirstVehicle()
-        local ok = true
-        repeat
-            if DoesEntityExist(v) then
-                local dist = #(myC - GetEntityCoords(v))
-                local isFree = IsVehicleSeatFree(v, -1)
-                if dist <= State.radarRange and (not State.radarFreeOnly or isFree) then
-                    local vName = GetDisplayNameFromVehicleModel(GetEntityModel(v))
-                    local lockStr = (GetVehicleDoorLockStatus(v) > 1) and " [LOCKED]" or ""
-                    local vehHandle = v
-                    table.insert(items, {
-                        label = string.format("%s - %.1fm%s", vName, dist, lockStr),
-                        type = "action",
-                        desc = "Select vehicle for Radar options",
-                        onSelect = function()
-                            State.selectedRadarVeh = vehHandle
-                            PushMenu("radar_options", vName)
-                        end
-                    })
-                end
+        local vehicles = GetRadarVehicles(false)
+        if #vehicles == 0 then
+            table.insert(items, { label = "No vehicles in range", type = "action", desc = "Increase Radar Range or uncheck Free Vehicles Only", onSelect = function()
+                GetRadarVehicles(true)
+            end })
+        else
+            for _, entry in ipairs(vehicles) do
+                table.insert(items, {
+                    label = entry.label,
+                    type = "action",
+                    desc = "Select vehicle for Radar options",
+                    onSelect = function()
+                        State.selectedRadarVeh = entry.handle
+                        PushMenu("radar_options", entry.name)
+                    end
+                })
             end
-            ok, v = FindNextVehicle(handle)
-        until not ok
-        EndFindVehicle(handle)
+        end
         return items
 
     elseif page == "radar_options" then
@@ -1325,6 +2784,19 @@ GetItemsForPage = function(page)
                 SetVehicleDoorsLocked(v, 1)
                 SetPedIntoVehicle(PlayerPedId(), v, -1)
             end },
+            { label = "Bring Vehicle To Me (1ms TP)", type = "action", warn = true, desc = "Claim vehicle via 1ms TP & bring it in front of you", onSelect = function()
+                CreateThread(function()
+                    local me = PlayerPedId()
+                    local fwd = RotationToDirection(GetGameplayCamRot(2))
+                    local dst = GetEntityCoords(me) + vector3(fwd.x * 4.5, fwd.y * 4.5, 0.5)
+                    ClaimVehicleFast(v, false, true)
+                    if DoesEntityExist(v) then
+                        SetEntityCoordsNoOffset(v, dst.x, dst.y, dst.z, false, false, false)
+                        SetVehicleOnGroundProperly(v)
+                        Notify("Vehicle brought to you.")
+                    end
+                end)
+            end },
             { label = "Unlock Vehicle", type = "action", desc = "Unlock vehicle doors", onSelect = function()
                 SetVehicleDoorsLocked(v, 1)
                 Notify("Vehicle unlocked.")
@@ -1334,6 +2806,13 @@ GetItemsForPage = function(page)
                 Notify("Vehicle locked.")
             end },
             { label = "Repair Vehicle", type = "action", desc = "Repair selected vehicle", onSelect = function() SetVehicleFixed(v) end },
+            { label = "Explode Vehicle", type = "action", warn = true, desc = "Claim & detonate selected vehicle", onSelect = function()
+                CreateThread(function()
+                    ClaimVehicleFast(v, false, true)
+                    DestroyVehicleNow(v)
+                    Notify("Vehicle exploded.")
+                end)
+            end },
             { label = "Delete Vehicle", type = "action", warn = true, desc = "Delete selected vehicle", onSelect = function()
                 SetEntityAsMissionEntity(v, true, true)
                 DeleteVehicle(v)
@@ -1390,6 +2869,57 @@ GetItemsForPage = function(page)
             { label = "Anti-Particle Spam", type = "toggle", key = "antiParticle", desc = "Clear nearby particle effects" },
             { label = "Anti-Weapon-Remove", type = "toggle", key = "antiWeaponRemove", desc = "Protect equipped weapons" },
             { label = "Anti-Vehicle-Kick", type = "toggle", key = "antiVehicleKick", desc = "Prevent being forced out of seat" },
+        }
+
+    -- GRAND BYPASS
+    elseif page == "grand_bypass" then
+        return {
+            { type = "divider", label = "Grand RP Anticheat Bypass" },
+            { label = "Grand AC Bypass", type = "toggle", key = "grandAcBypass", warn = true, desc = "Hook Lua NetEvents & GrandRP JS AC (core, eval, weapons, speed, cam)", onToggle = function(v)
+                ApplyGrandBypass(v)
+                Notify("Grand AC Bypass: " .. (v and "ON" or "OFF"))
+            end },
+            { label = "Weapon & Damager Bypass", type = "toggle", key = "grandWeaponAc", desc = "Spoof GetSelectedPedWeapon & block weapon/stungun AC events", onToggle = function()
+                if State.grandAcBypass then ApplyGrandBypass(true) end
+            end },
+            { label = "Freecam & Pos Bypass", type = "toggle", key = "grandPosAc", desc = "Sync UpdatePositionAC & spoof cam coords/angles for Freecam/Fly", onToggle = function()
+                if State.grandAcBypass then ApplyGrandBypass(true) end
+            end },
+            { label = "Speed & Jump Bypass", type = "toggle", key = "grandMoveAc", desc = "Clamp reported speed/velocity & spoof air/jump checks", onToggle = function()
+                if State.grandAcBypass then ApplyGrandBypass(true) end
+            end },
+            { label = "Godmode & Heal Bypass", type = "toggle", key = "grandGodAc", desc = "Spoof invincibility & block damage/death sync events", onToggle = function()
+                if State.grandAcBypass then ApplyGrandBypass(true) end
+            end },
+            { label = "Block Eval & Screenshots", type = "toggle", key = "grandBlockSs", desc = "Block ragemp:eval AC checks & takeScreenshot/captureScreenshot", onToggle = function()
+                if State.grandAcBypass then ApplyGrandBypass(true) end
+            end },
+            { label = "Block Disarm & Vehicle Kick", type = "toggle", key = "grandBlockDisarm", desc = "Cancel forced weapon removal & vehicle kick events", onToggle = function()
+                if State.grandAcBypass then ApplyGrandBypass(true) end
+            end },
+            { label = "Anti-Prison / Jail Block", type = "toggle", key = "grandAntiPrison", desc = "Block GrandRP jail teleport/detention events", onToggle = function()
+                if State.grandAcBypass then ApplyGrandBypass(true) end
+            end },
+            { label = "Staff / Admin Radar", type = "toggle", key = "grandAdminRadar", desc = "Detect GrandRP Admins & Fly-Spectators via statebags" },
+            { label = "Keep NPCs Visible", type = "toggle", key = "grandKeepNpcs", desc = "Keep local NPCs from disappearing on dimension desync", onToggle = function()
+                if State.grandAcBypass then ApplyGrandBypass(true) end
+            end },
+        }
+
+    elseif page == "grand_tools" then
+        return {
+            { type = "divider", label = "Grand RP Helpers" },
+            { label = "Grand Self Revive & Heal", type = "action", desc = "Revive & heal ped + JS state without needing a medkit", onSelect = function() RunGrandToolAction("grand_heal") end },
+            { label = "Unlock Controls / NPC Dialog", type = "action", desc = "Clear stuck NPC dialog, frozen ped, or cursor locks", onSelect = function() RunGrandToolAction("unlock_controls") end },
+            { label = "Skip Starter Quests", type = "action", desc = "Skip GrandRP intro & newbie quest prompts", onSelect = function() RunGrandToolAction("skip_quests") end },
+            { label = "Fix Invisible NPCs", type = "action", desc = "Recover nearby dim-desynced NPCs", onSelect = function() RunGrandToolAction("fix_npcs") end },
+            { label = "Stamina Boost", type = "action", desc = "Restore stamina & send Grand stadium stamina event", onSelect = function() RunGrandToolAction("stamina") end },
+            { label = "Restore HUD & Fade", type = "action", desc = "Clear black screen fade & restore GTA HUD/radar", onSelect = function() RunGrandToolAction("fix_hud") end },
+            { label = "Force Resync Bypass", type = "action", desc = "Re-inject Grand bypass hooks immediately", onSelect = function()
+                State.grandAcBypass = true
+                ApplyGrandBypass(true)
+                Notify("Grand Bypass re-synced.")
+            end },
         }
 
     -- FIVEM
@@ -1463,27 +2993,55 @@ GetItemsForPage = function(page)
             { label = "Menu Sounds", type = "toggle", key = "sounds", targetTable = Menu, desc = "Play GTA UI navigation sounds" },
             { label = "Menu X Position", type = "slider", key = "posX", targetTable = Menu, min = 0.01, max = 0.72, step = 0.02, desc = "Move menu horizontally" },
             { label = "Menu Y Position", type = "slider", key = "posY", targetTable = Menu, min = 0.02, max = 0.55, step = 0.02, desc = "Move menu vertically" },
+            { type = "divider", label = "Tools" },
+            { label = "FiveM Utilities", type = "submenu", target = "fivem", subtitle = "FIVEM", desc = "Server Info, Running Resources, Anti-AFK & Streamer Mode" },
         }
 
     elseif page == "settings_binds" then
-        return {
-            { type = "divider", label = "Feature Keybinds (e.g. F9)" },
-            { label = "NoClip Bind", type = "choice", key = "bindNoclip", options = FeatureBindLabels, desc = "Bind key to toggle NoClip" },
-            { label = "Freecam Bind", type = "choice", key = "bindFreecam", options = FeatureBindLabels, desc = "Bind key to toggle Freecam" },
-            { label = "Fly Mode Bind", type = "choice", key = "bindFly", options = FeatureBindLabels, desc = "Bind key to toggle Fly Mode" },
-            { label = "God Mode Bind", type = "choice", key = "bindGodmode", options = FeatureBindLabels, desc = "Bind key to toggle God Mode" },
+        local items = {
+            { type = "divider", label = "Bind Controls (Enter = Press Key, Left/Right = Cycle)" },
+            { label = "Show Keybinds HUD", type = "toggle", key = "showKeybindsHud", desc = "Display active feature keybinds on screen" },
+            { label = "Clear All Binds", type = "action", warn = true, desc = "Unbind all feature hotkeys", onSelect = function()
+                for k, _ in pairs(State.binds) do State.binds[k] = -1 end
+                SaveConfig()
+            end },
+            { type = "divider", label = "Feature Binds" },
         }
+        for _, b in ipairs(BindEntries) do
+            local bindKey = b.key
+            local isListening = (Runtime.listeningBindKey == bindKey)
+            table.insert(items, {
+                label = b.label,
+                type = "choice",
+                key = bindKey,
+                targetTable = State.binds,
+                isBind = true,
+                display = isListening and "PRESS KEY..." or GetBindLabel(State.binds[bindKey]),
+                desc = b.desc .. " (Enter to listen, Backspace clears)",
+                onSelect = function()
+                    Runtime.listeningBindKey = bindKey
+                    Runtime.listenReadyAt = GetGameTimer() + 180
+                end,
+                onStep = function(dir)
+                    State.binds[bindKey] = CycleBindCode(State.binds[bindKey], dir)
+                end,
+            })
+        end
+        return items
 
     elseif page == "settings_configs" then
         return {
-            { label = "Save Config (KVP)", type = "action", desc = "Save theme, keybind & position locally", onSelect = SaveConfig },
-            { label = "Reset Default Config", type = "action", desc = "Restore default gold theme & F5 keybind", onSelect = function()
+            { label = "Save Config (KVP)", type = "action", desc = "Save theme, keybinds & position locally", onSelect = SaveConfig },
+            { label = "Reset Default Config", type = "action", desc = "Restore default gold theme, F5 menu key & binds", onSelect = function()
                 Menu.accentIndex = 1
                 Menu.accent = { r = 245, g = 185, b = 45 }
                 Menu.keybindIndex = 1
                 Menu.posX = 0.022
                 Menu.posY = 0.06
                 Menu.watermark = true
+                State.showKeybindsHud = false
+                for k, _ in pairs(State.binds) do State.binds[k] = -1 end
+                State.binds.damagerFire = 38
                 SaveConfig()
             end },
         }
@@ -1509,13 +3067,21 @@ SendMenuState = function()
     if total == 0 then Menu.cursor = 1
     elseif Menu.cursor > total then Menu.cursor = total
     elseif Menu.cursor < 1 then Menu.cursor = 1 end
+    if total > 0 and items[Menu.cursor] and items[Menu.cursor].type == "divider" then
+        for i = 1, total do
+            if items[i] and items[i].type ~= "divider" then
+                Menu.cursor = i
+                break
+            end
+        end
+    end
 
     local serialized = {}
     for _, item in ipairs(items) do
         local tbl = item.targetTable or State
         local val = item.key and tbl[item.key] or nil
-        local display = nil
-        if item.type == "choice" and item.options and val then
+        local display = item.display
+        if not display and item.type == "choice" and item.options and val then
             display = item.options[val]
         end
         table.insert(serialized, {
@@ -1549,9 +3115,13 @@ SendMenuState = function()
 end
 
 CreateThread(function()
-    while true do
+    while Running do
         Wait(0)
-        if duiObj and (Menu.open or Menu.watermark) then
+        local hudVisible = State.freecam
+            or State.showKeybindsHud
+            or State.grandAdminRadar
+            or (State.damagerEnabled and (State.damagerDrawFov or (State.damagerTargetDot and Runtime.damagerDot ~= nil)))
+        if duiObj and (Menu.open or Menu.watermark or hudVisible) then
             DrawSprite("asci_dui_txd", "asci_dui_tex", 0.5, 0.5, 1.0, 1.0, 0.0, 255, 255, 255, 255)
         end
     end
@@ -1570,38 +3140,171 @@ local function StepCursor(items, startIdx, dir)
     return 1
 end
 
+local BindHandlers = {
+    fly = function()
+        State.flyMode = not State.flyMode
+        Notify("Fly Mode: " .. (State.flyMode and "ON" or "OFF"))
+    end,
+    noclip = function()
+        State.noclip = not State.noclip
+        Notify("NoClip: " .. (State.noclip and "ON" or "OFF"))
+    end,
+    freecam = function()
+        State.freecam = not State.freecam
+        Notify("Freecam: " .. (State.freecam and "ON" or "OFF"))
+    end,
+    godmode = function()
+        State.godmode = not State.godmode
+        Notify("God Mode: " .. (State.godmode and "ON" or "OFF"))
+    end,
+    invisible = function()
+        State.invisible = not State.invisible
+        SetEntityVisible(PlayerPedId(), not State.invisible, false)
+        Notify("Invisible: " .. (State.invisible and "ON" or "OFF"))
+    end,
+    fastRun = function()
+        State.fastRun = not State.fastRun
+        SetRunSprintMultiplierForPlayer(PlayerId(), State.fastRun and State.runMultiplier or 1.0)
+        Notify("Fast Run: " .. (State.fastRun and "ON" or "OFF"))
+    end,
+    superJump = function()
+        State.superJump = not State.superJump
+        Notify("Super Jump: " .. (State.superJump and "ON" or "OFF"))
+    end,
+    noRagdoll = function()
+        State.noRagdoll = not State.noRagdoll
+        SetPedCanRagdoll(PlayerPedId(), not State.noRagdoll)
+        Notify("No Ragdoll: " .. (State.noRagdoll and "ON" or "OFF"))
+    end,
+    damagerToggle = function()
+        State.damagerEnabled = not State.damagerEnabled
+        Notify("Taser Damager: " .. (State.damagerEnabled and "ON" or "OFF"))
+    end,
+    grandBypass = function()
+        State.grandAcBypass = not State.grandAcBypass
+        ApplyGrandBypass(State.grandAcBypass)
+        Notify("Grand Bypass: " .. (State.grandAcBypass and "ON" or "OFF"))
+    end,
+    blackholeAim = function()
+        local hit, c = RaycastFromCamera(150.0)
+        TriggerBlackHole(hit and c or GetEntityCoords(PlayerPedId()), nil, false)
+    end,
+    vehGod = function()
+        State.vehGod = not State.vehGod
+        Notify("Vehicle God: " .. (State.vehGod and "ON" or "OFF"))
+    end,
+    hornBoost = function()
+        State.hornBoost = not State.hornBoost
+        Notify("Horn Boost: " .. (State.hornBoost and "ON" or "OFF"))
+    end,
+    shiftBoost = function()
+        State.shiftBoost = not State.shiftBoost
+        Notify("Shift Boost: " .. (State.shiftBoost and "ON" or "OFF"))
+    end,
+    tpWaypoint = function()
+        TeleportToWaypoint()
+    end,
+    revive = function()
+        local ped = PlayerPedId()
+        local c = GetEntityCoords(ped)
+        NetworkResurrectLocalPlayer(c.x, c.y, c.z, GetEntityHeading(ped), true, false)
+        ClearPedBloodDamage(ped)
+        SetEntityHealth(ped, State.maxHealthVal)
+        Notify("Revived.")
+    end,
+    heal = function()
+        local ped = PlayerPedId()
+        SetEntityHealth(ped, GetEntityMaxHealth(ped))
+        ClearPedBloodDamage(ped)
+        Notify("Healed.")
+    end,
+    repairVeh = function()
+        local v = GetVehiclePedIsIn(PlayerPedId(), false)
+        if DoesEntityExist(v) then
+            SetVehicleFixed(v); SetVehicleDeformationFixed(v); SetVehicleDirtLevel(v, 0.0)
+            Notify("Vehicle repaired.")
+        end
+    end,
+}
+
 CreateThread(function()
-    while true do
+    while Running do
         Wait(0)
         local toggleKey = Keybinds[Menu.keybindIndex].code
-        if IsControlJustPressed(0, toggleKey) then
+        if Runtime.listeningBindKey == nil and (IsControlJustPressed(0, toggleKey) or IsDisabledControlJustPressed(0, toggleKey)) then
             Menu.open = not Menu.open
+            if Menu.open and Menu.page == "radar_list" then
+                GetRadarVehicles(true)
+            end
             SendMenuState()
         end
 
-        -- Feature Hotkey Binds (e.g. F9)
-        if State.bindNoclip > 1 and IsControlJustPressed(0, FeatureBindCodes[State.bindNoclip]) then
-            State.noclip = not State.noclip
-            Notify("NoClip: " .. (State.noclip and "ON" or "OFF"))
-            if Menu.open then SendMenuState() end
-        end
-        if State.bindFreecam > 1 and IsControlJustPressed(0, FeatureBindCodes[State.bindFreecam]) then
-            State.freecam = not State.freecam
-            Notify("Freecam: " .. (State.freecam and "ON" or "OFF"))
-            if Menu.open then SendMenuState() end
-        end
-        if State.bindFly > 1 and IsControlJustPressed(0, FeatureBindCodes[State.bindFly]) then
-            State.flyMode = not State.flyMode
-            Notify("Fly Mode: " .. (State.flyMode and "ON" or "OFF"))
-            if Menu.open then SendMenuState() end
-        end
-        if State.bindGodmode > 1 and IsControlJustPressed(0, FeatureBindCodes[State.bindGodmode]) then
-            State.godmode = not State.godmode
-            Notify("God Mode: " .. (State.godmode and "ON" or "OFF"))
-            if Menu.open then SendMenuState() end
+        -- Interactive keybind listener when binding a feature
+        if Runtime.listeningBindKey ~= nil then
+            if Menu.open then
+                DisableControlAction(0, 24, true)
+                DisableControlAction(0, 25, true)
+                DisableControlAction(0, 38, true)
+                DisableControlAction(0, 44, true)
+                DisableControlAction(0, 177, true)
+            end
+            if GetGameTimer() >= (Runtime.listenReadyAt or 0) then
+                if IsControlJustPressed(0, 177) or IsDisabledControlJustPressed(0, 177)
+                    or IsControlJustPressed(0, 200) or IsDisabledControlJustPressed(0, 200) then
+                    State.binds[Runtime.listeningBindKey] = -1
+                    Runtime.listeningBindKey = nil
+                    SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+                    SendMenuState()
+                else
+                    for _, k in ipairs(BindKeys) do
+                        if k.code >= 0 and (IsControlJustPressed(0, k.code) or IsDisabledControlJustPressed(0, k.code)) then
+                            State.binds[Runtime.listeningBindKey] = k.code
+                            Runtime.listeningBindKey = nil
+                            SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+                            Notify("Bound to " .. k.label)
+                            SendMenuState()
+                            break
+                        end
+                    end
+                end
+            end
+        else
+            -- Feature Hotkey Binds (e.g. F9 -> Fly Mode)
+            for bKey, handler in pairs(BindHandlers) do
+                local code = State.binds[bKey]
+                local navConflict = Menu.open and (code == 38 or code == 44 or (code >= 172 and code <= 177))
+                if code and code >= 0 and code ~= toggleKey and not navConflict then
+                    if IsControlJustPressed(0, code) or IsDisabledControlJustPressed(0, code) then
+                        handler()
+                        if Menu.open then SendMenuState() end
+                    end
+                end
+            end
         end
 
-        if Menu.open then
+        if Menu.open and Runtime.listeningBindKey == nil then
+            if Menu.page == "radar_list" then
+                local prevSig = Runtime.radarSig
+                GetRadarVehicles(false)
+                if Runtime.radarSig ~= prevSig then
+                    SendMenuState()
+                end
+            elseif Menu.page == "players" then
+                local nowP = GetGameTimer()
+                if (nowP - Runtime.playersLastScanMs) >= 600 then
+                    Runtime.playersLastScanMs = nowP
+                    local ps = {}
+                    for _, pid in ipairs(GetActivePlayersList()) do
+                        ps[#ps + 1] = tostring(GetPlayerServerId(pid))
+                    end
+                    local newSig = table.concat(ps, ",")
+                    if newSig ~= Runtime.playersSig then
+                        Runtime.playersSig = newSig
+                        SendMenuState()
+                    end
+                end
+            end
+
             local items = GetItemsForPage(Menu.page)
             local total = #items
             if total > 0 and items[Menu.cursor] and items[Menu.cursor].type == "divider" then
@@ -1629,6 +3332,7 @@ CreateThread(function()
                     local nextIdx = ((curIdx - 1 + dir) % #tabs) + 1
                     Menu.page = tabs[nextIdx].id
                     Menu.cursor = 1
+                    if Menu.page == "radar_list" then GetRadarVehicles(true) end
                     if Menu.sounds then PlaySoundFrontend(-1, "NAV_LEFT_RIGHT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
                     SendMenuState()
                 end
@@ -1644,11 +3348,16 @@ CreateThread(function()
                             val = math.floor(val * 100 + 0.5) / 100
                             tbl[current.key] = val
                             if current.onChange then current.onChange(val) end
-                        elseif current.type == "choice" and current.options then
-                            local count = #current.options
-                            local val = ((tbl[current.key] or 1) - 1 + dir) % count + 1
-                            tbl[current.key] = val
-                            if current.onChange then current.onChange(val) end
+                        elseif current.type == "choice" then
+                            if current.onStep then
+                                current.onStep(dir)
+                                SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+                            elseif current.options then
+                                local count = #current.options
+                                local val = ((tbl[current.key] or 1) - 1 + dir) % count + 1
+                                tbl[current.key] = val
+                                if current.onChange then current.onChange(val) end
+                            end
                         end
                         if Menu.sounds then PlaySoundFrontend(-1, "NAV_LEFT_RIGHT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
                         SendMenuState()
@@ -1664,6 +3373,9 @@ CreateThread(function()
                         tbl[current.key] = not tbl[current.key]
                         if current.onToggle then current.onToggle(tbl[current.key]) end
                         SendMenuState()
+                    elseif current.type == "choice" and current.onSelect then
+                        current.onSelect()
+                        SendMenuState()
                     elseif current.type == "action" and current.onSelect then
                         current.onSelect()
                         SendMenuState()
@@ -1675,338 +3387,1104 @@ CreateThread(function()
 end)
 
 --==============================================================================
--- Feature Execution Thread
+-- Feature Subsystems & Execution Thread
 --==============================================================================
 
+local function StopFreecam(ped)
+    if Runtime.freeCam then
+        RenderScriptCams(false, false, 0, true, false)
+        if DoesCamExist(Runtime.freeCam) then DestroyCam(Runtime.freeCam, false) end
+        Runtime.freeCam = nil
+    end
+    Runtime.fcPos = nil
+    Runtime.fcAimTarget = nil
+    Runtime.fcAimGround = nil
+    Runtime.fcMagnet = false
+    Runtime.fcMagnetPid = nil
+    Runtime.fcMagnetName = ""
+    Runtime.fcMagnetControlled = {}
+    Runtime.fcStackPed = 0
+    Runtime.fcStackVeh = 0
+    Runtime.fcBlowLoop = false
+    Runtime.hudSig = ""
+    ClearFocus()
+    if ped and DoesEntityExist(ped) and not State.noclip then
+        FreezeEntityPosition(ped, false)
+    end
+end
+
+local function ExecuteFreecamMode(modeIdx, camPos, camRot, fwd, ped)
+    if modeIdx == 1 then -- Black Hole (1ms TP)
+        TriggerBlackHole(Runtime.fcAimGround or camPos, nil, false)
+    elseif modeIdx == 2 then -- Black Hole -> Boom
+        TriggerBlackHole(Runtime.fcAimGround or camPos, nil, true)
+    elseif modeIdx == 3 then -- Car Shoot
+        if Runtime.fcBusy then return end
+        Runtime.fcBusy = true
+        CreateThread(function()
+            local me = PlayerPedId()
+            local myVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+            local list = FindNearbyVehiclesSorted(camPos, State.freecamRange or 150.0, 1, myVeh)
+            if #list == 0 and Runtime.fcAimGround then
+                list = FindNearbyVehiclesSorted(Runtime.fcAimGround, State.freecamRange or 150.0, 1, myVeh)
+            end
+            local v = list[1]
+            if v and DoesEntityExist(v) then
+                local sp = camPos + fwd * 7.0
+                local g = GroundPointSafe(sp, 8.0)
+                if g and (sp.z - g.z) < 2.0 then sp = vector3(sp.x, sp.y, g.z + 0.65) end
+                ClaimVehicleFast(v, State.freecamStealthVeh, true)
+                if DoesEntityExist(v) then
+                    RequestCollisionAtCoord(sp.x, sp.y, sp.z)
+                    SetEntityCoordsNoOffset(v, sp.x, sp.y, sp.z, false, false, false)
+                    SetEntityHeading(v, camRot.z)
+                    PrepVehiclePhysics(v)
+                    for _ = 1, 3 do
+                        if not DoesEntityExist(v) then break end
+                        NetworkRequestControlOfEntity(v)
+                        SetEntityVelocity(v, fwd.x * 135.0, fwd.y * 135.0, fwd.z * 135.0)
+                        ApplyForceToEntity(v, 1, fwd.x * 75.0, fwd.y * 75.0, fwd.z * 75.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
+                        Wait(0)
+                    end
+                    Wait(30)
+                    if State.freecamStealthVeh and DoesEntityExist(v) then pcall(ResetEntityAlpha, v) end
+                end
+            else
+                Notify("No free vehicle in range.")
+            end
+            Runtime.fcBusy = false
+        end)
+    elseif modeIdx == 4 then -- Multi Car Shoot (10x)
+        if Runtime.fcBusy then return end
+        Runtime.fcBusy = true
+        CreateThread(function()
+            local me = PlayerPedId()
+            local myVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+            local list = FindNearbyVehiclesSorted(camPos, State.freecamRange or 150.0, 10, myVeh)
+            if #list == 0 and Runtime.fcAimGround then
+                list = FindNearbyVehiclesSorted(Runtime.fcAimGround, State.freecamRange or 150.0, 10, myVeh)
+            end
+            if #list > 0 then
+                local controlled = ClaimVehiclesBatch1ms(list, State.freecamStealthVeh, true)
+                local rz = math.rad(camRot.z)
+                local rgt = vector3(math.cos(rz), math.sin(rz), 0.0)
+                local baseSp = camPos + fwd * 8.0
+                for idx, v in ipairs(controlled) do
+                    if DoesEntityExist(v) then
+                        local lat = (idx - ((#controlled + 1) * 0.5)) * 1.45
+                        local elev = ((idx % 2) == 0) and 0.65 or -0.25
+                        local sp = baseSp + rgt * lat + fwd * ((idx % 3) * 1.2) + vector3(0.0, 0.0, elev)
+                        SetEntityCoordsNoOffset(v, sp.x, sp.y, sp.z, false, false, false)
+                        SetEntityHeading(v, camRot.z)
+                        PrepVehiclePhysics(v)
+                        SetEntityVelocity(v, fwd.x * 135.0, fwd.y * 135.0, fwd.z * 135.0)
+                        ApplyForceToEntity(v, 1, fwd.x * 75.0, fwd.y * 75.0, fwd.z * 75.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
+                    end
+                end
+                Wait(40)
+                if State.freecamStealthVeh then
+                    for _, v in ipairs(controlled) do
+                        if DoesEntityExist(v) then pcall(ResetEntityAlpha, v) end
+                    end
+                end
+            else
+                Notify("No free vehicles in range.")
+            end
+            Runtime.fcBusy = false
+        end)
+    elseif modeIdx == 5 then -- Car Magnet
+        Runtime.fcMagnet = not Runtime.fcMagnet
+        if Runtime.fcMagnet then Runtime.fcMagnetPid = nil; Runtime.fcMagnetName = "" end
+        Notify("Car Magnet: " .. (Runtime.fcMagnet and "ON" or "OFF"))
+    elseif modeIdx == 6 then -- Magnet Player
+        if Runtime.fcMagnetPid then
+            Runtime.fcMagnetPid = nil; Runtime.fcMagnetName = ""
+            Notify("Player Magnet: OFF")
+        elseif Runtime.fcAimTarget then
+            Runtime.fcMagnet = false
+            Runtime.fcMagnetPid = Runtime.fcAimTarget.pid
+            Runtime.fcMagnetName = Runtime.fcAimTarget.name
+            Notify("Magnet Player: " .. Runtime.fcAimTarget.name)
+        else
+            Notify("Aim at a player first.")
+        end
+    elseif modeIdx == 7 then -- Player Launch (100m)
+        if Runtime.fcAimTarget then LaunchTargetWithCar(Runtime.fcAimTarget.ped)
+        else Notify("Aim at a player first.") end
+    elseif modeIdx == 8 then -- Ram Player (Homing)
+        if Runtime.fcAimTarget then RamTargetWithCar(Runtime.fcAimTarget.ped, fwd)
+        else Notify("Aim at a player first.") end
+    elseif modeIdx == 9 then -- Car on Head (Stack)
+        if Runtime.fcStackPed ~= 0 then
+            Runtime.fcStackPed = 0; Runtime.fcStackVeh = 0
+            Notify("Car Stack: OFF")
+        elseif Runtime.fcAimTarget then
+            Runtime.fcStackPed = Runtime.fcAimTarget.ped
+            Runtime.fcStackVeh = 0; Runtime.fcStackClaimMs = 0
+            Notify("Car Stack: " .. Runtime.fcAimTarget.name)
+        else
+            Notify("Aim at a player first.")
+        end
+    elseif modeIdx == 10 then -- Blow All Vehicles
+        if Runtime.fcBusy then return end
+        Runtime.fcBusy = true
+        CreateThread(function()
+            local me = PlayerPedId()
+            local myVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+            local list = FindNearbyVehiclesSorted(camPos, State.freecamRange or 150.0, 20, myVeh)
+            if #list > 0 then
+                local claimed = ClaimVehiclesBatch1ms(list, false, true)
+                for _, v in ipairs(claimed) do
+                    DestroyVehicleNow(v)
+                    Wait(15)
+                end
+                Notify(string.format("Destroyed %d vehicles.", #claimed))
+            else
+                Notify("No free vehicles in range.")
+            end
+            Runtime.fcBusy = false
+        end)
+    elseif modeIdx == 11 then -- Silent Kill (Taser)
+        if Runtime.fcAimTarget then
+            FireDamagerAtPed(Runtime.fcAimTarget.ped, nil, ped, State.damagerDamage)
+            Notify("Silent Taser hit fired on " .. Runtime.fcAimTarget.name)
+        else
+            Notify("Aim at a player first.")
+        end
+    elseif modeIdx == 12 then -- Drop Container
+        local pt = Runtime.fcAimGround or (camPos + fwd * 30.0)
+        CreateThread(function()
+            local h = RequestModelSync("prop_container_01a")
+            if h then
+                local obj = CreateObject(h, pt.x, pt.y, pt.z + 25.0, true, true, false)
+                if obj and DoesEntityExist(obj) then
+                    SetEntityAsMissionEntity(obj, true, true)
+                    Wait(0)
+                    SetEntityVelocity(obj, 0.0, 0.0, -18.0)
+                end
+                SetModelAsNoLongerNeeded(h)
+            end
+        end)
+    elseif modeIdx == 13 then -- Cone Rain
+        local pt = Runtime.fcAimGround or (camPos + fwd * 30.0)
+        CreateThread(function()
+            local h = RequestModelSync("prop_roadcone02a")
+            if h then
+                for _ = 1, 18 do
+                    local ox = (math.random() - 0.5) * 6.0
+                    local oy = (math.random() - 0.5) * 6.0
+                    local obj = CreateObject(h, pt.x + ox, pt.y + oy, pt.z + 24.0 + math.random() * 3.0, true, true, false)
+                    if obj and DoesEntityExist(obj) then
+                        SetEntityVelocity(obj, 0.0, 0.0, -15.0)
+                    end
+                    Wait(45)
+                end
+                SetModelAsNoLongerNeeded(h)
+            end
+        end)
+    elseif modeIdx == 14 then -- Teleport Here
+        local dst = Runtime.fcAimGround or camPos
+        SyncGrandPositionAc()
+        SetEntityCoordsNoOffset(ped, dst.x, dst.y, dst.z + 1.0, false, false, false)
+        SetEntityVelocity(ped, 0.0, 0.0, 0.0)
+        SyncGrandPositionAc()
+        State.freecam = false
+        StopFreecam(ped)
+        if Menu.open then SendMenuState() end
+    end
+end
+
+local function TickFreecam(ped, pid)
+    if not State.freecam then
+        if Runtime.freeCam then StopFreecam(ped) end
+        return
+    end
+
+    if not Runtime.freeCam or not DoesCamExist(Runtime.freeCam) then
+        local cp, cr = GetGameplayCamCoord(), GetGameplayCamRot(2)
+        Runtime.fcPos = cp
+        Runtime.fcRot = vector3(cr.x, 0.0, cr.z)
+        Runtime.freeCam = CreateCamWithParams("DEFAULT_SCRIPTED_CAMERA", cp.x, cp.y, cp.z, Runtime.fcRot.x, 0.0, Runtime.fcRot.z, GetGameplayCamFov(), true, 2)
+        SetCamActive(Runtime.freeCam, true)
+        RenderScriptCams(true, false, 0, true, false)
+    end
+
+    if not Menu.open then
+        for _, cid in ipairs({ 1, 2, 14, 15, 21, 22, 24, 25, 26, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 44, 45, 47, 74, 140, 141, 142, 241, 242, 245, 261, 262 }) do
+            DisableControlAction(0, cid, true)
+        end
+        local lx = GetDisabledControlNormal(0, 1) * 5.5
+        local ly = GetDisabledControlNormal(0, 2) * 5.5
+        Runtime.fcRot = vector3(Clamp(Runtime.fcRot.x - ly, -89.0, 89.0), 0.0, (Runtime.fcRot.z - lx) % 360.0)
+    end
+
+    local camRot = Runtime.fcRot
+    local fwd = RotationToDirection(camRot)
+    local rz = math.rad(camRot.z)
+    local rgt = vector3(math.cos(rz), math.sin(rz), 0.0)
+    local mv = vector3(0.0, 0.0, 0.0)
+
+    if not Menu.open then
+        if IsDisabledControlPressed(0, 32) then mv = mv + fwd end
+        if IsDisabledControlPressed(0, 33) then mv = mv - fwd end
+        if IsDisabledControlPressed(0, 34) then mv = mv - rgt end
+        if IsDisabledControlPressed(0, 35) then mv = mv + rgt end
+        if IsDisabledControlPressed(0, 22) then mv = mv + vector3(0.0, 0.0, 1.0) end
+        if IsDisabledControlPressed(0, 36) then mv = mv - vector3(0.0, 0.0, 1.0) end
+    end
+
+    local mvLen = #mv
+    if mvLen > 0.001 then
+        local dt = Clamp(GetFrameTime(), 0.004, 0.08)
+        local spd = (State.freecamSpeed or 1.8) * 18.0
+        if IsDisabledControlPressed(0, 21) then spd = spd * 3.2 end
+        if IsDisabledControlPressed(0, 19) then spd = spd * 0.25 end
+        Runtime.fcPos = Runtime.fcPos + (mv / mvLen) * (spd * dt)
+    end
+
+    local pos = Runtime.fcPos
+    SetCamCoord(Runtime.freeCam, pos.x, pos.y, pos.z)
+    SetCamRot(Runtime.freeCam, camRot.x, camRot.y, camRot.z, 2)
+    SetFocusPosAndVel(pos.x, pos.y, pos.z, 0.0, 0.0, 0.0)
+    if not Runtime.fcBusy and not Runtime.bhBusy then
+        FreezeEntityPosition(ped, true)
+    end
+    SyncGrandPositionAc()
+
+    -- Aim target detection & ground raycast
+    local sw, sh = 1920, 1080
+    if type(GetActiveScreenResolution) == "function" then
+        local ax, ay = GetActiveScreenResolution()
+        if ax and ay and ax > 0 and ay > 0 then sw, sh = ax, ay end
+    end
+    local bestP, bestPid, bestNm, bestD, bestPx = 0, nil, "", 0, 95.0
+    for _, tPid in ipairs(GetActivePlayers()) do
+        if tPid ~= pid then
+            local tp = GetPlayerPed(tPid)
+            if tp ~= 0 and DoesEntityExist(tp) and not IsEntityDead(tp) then
+                local c = GetEntityCoords(tp)
+                local wd = #(c - pos)
+                if wd <= math.max(State.freecamRange or 150.0, 250.0) then
+                    local ok, sx, sy = World3dToScreen2d(c.x, c.y, c.z + 0.2)
+                    if ok and sx and sy then
+                        local px = math.sqrt(((sx - 0.5) * sw) ^ 2 + ((sy - 0.5) * sh) ^ 2)
+                        if px <= bestPx then
+                            bestPx = px; bestP = tp; bestPid = tPid
+                            bestNm = State.streamerMode and ("Player #" .. GetPlayerServerId(tPid)) or (GetPlayerName(tPid) or "Player")
+                            bestD = math.floor(wd)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    Runtime.fcAimTarget = (bestP ~= 0) and { ped = bestP, pid = bestPid, name = bestNm, dist = bestD } or nil
+
+    local ray = StartShapeTestRay(pos.x, pos.y, pos.z, pos.x + fwd.x * 350.0, pos.y + fwd.y * 350.0, pos.z + fwd.z * 350.0, -1, ped, 0)
+    local _, hit, ec = GetShapeTestResult(ray)
+    if hit == 1 and ec and not (ec.x == 0.0 and ec.y == 0.0 and ec.z == 0.0) then
+        Runtime.fcAimGround = ec
+    else
+        local farPt = pos + fwd * math.max((State.freecamRange or 150.0) * 0.85, 45.0)
+        Runtime.fcAimGround = GroundPointSafe(farPt, 300.0) or farPt
+    end
+
+    if not Menu.open then
+        if Runtime.fcAimTarget and DoesEntityExist(Runtime.fcAimTarget.ped) then
+            local c = GetEntityCoords(Runtime.fcAimTarget.ped)
+            local ac = Menu.accent
+            DrawText3D(c.x, c.y, c.z + 1.05, string.format("%s [%dm]", Runtime.fcAimTarget.name, Runtime.fcAimTarget.dist), ac.r, ac.g, ac.b)
+        end
+        if IsDisabledControlJustPressed(0, 14) or IsDisabledControlJustPressed(0, 242) then
+            State.freecamMode = (State.freecamMode % #FreecamModes) + 1
+        elseif IsDisabledControlJustPressed(0, 15) or IsDisabledControlJustPressed(0, 241) then
+            State.freecamMode = ((State.freecamMode - 2) % #FreecamModes) + 1
+        end
+        if IsDisabledControlJustPressed(0, 24) or IsDisabledControlJustPressed(0, 38) then
+            ExecuteFreecamMode(State.freecamMode, pos, camRot, fwd, ped)
+        end
+    end
+
+    -- Continuous Car on Head Stack
+    if Runtime.fcStackPed ~= 0 then
+        if not DoesEntityExist(Runtime.fcStackPed) or IsEntityDead(Runtime.fcStackPed) then
+            Runtime.fcStackPed = 0; Runtime.fcStackVeh = 0
+        else
+            local nowT = GetGameTimer()
+            if (Runtime.fcStackVeh == 0 or not DoesEntityExist(Runtime.fcStackVeh) or (nowT - Runtime.fcStackClaimMs) >= 45000 or not NetworkHasControlOfEntity(Runtime.fcStackVeh))
+                and not Runtime.fcBusy and not Runtime.fcStackBusy then
+                Runtime.fcStackBusy = true
+                CreateThread(function()
+                    local myVeh = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or 0
+                    local tc = GetEntityCoords(Runtime.fcStackPed)
+                    local list = FindNearbyVehiclesSorted(tc, State.freecamRange or 150.0, 1, myVeh)
+                    if list[1] then
+                        ClaimVehicleFast(list[1], false, true)
+                        Runtime.fcStackVeh = list[1]
+                        Runtime.fcStackClaimMs = GetGameTimer()
+                    end
+                    Runtime.fcStackBusy = false
+                end)
+            end
+            if Runtime.fcStackVeh ~= 0 and DoesEntityExist(Runtime.fcStackVeh) and not Runtime.fcStackBusy then
+                local tc = GetEntityCoords(Runtime.fcStackPed)
+                NetworkRequestControlOfEntity(Runtime.fcStackVeh)
+                PrepVehiclePhysics(Runtime.fcStackVeh)
+                SetEntityCoordsNoOffset(Runtime.fcStackVeh, tc.x, tc.y, tc.z + 0.45, false, false, false)
+                SetEntityVelocity(Runtime.fcStackVeh, 0.0, 0.0, -2.5)
+            end
+        end
+    end
+
+    -- Continuous Car Magnet / Player Magnet
+    local magPt = nil
+    if Runtime.fcMagnetPid then
+        if NetworkIsPlayerActive(Runtime.fcMagnetPid) then
+            local mp = GetPlayerPed(Runtime.fcMagnetPid)
+            if DoesEntityExist(mp) and not IsEntityDead(mp) then
+                magPt = GetEntityCoords(mp) + vector3(0.0, 0.0, 0.7)
+            end
+        end
+        if not magPt then Runtime.fcMagnetPid = nil; Runtime.fcMagnetName = "" end
+    elseif Runtime.fcMagnet and Runtime.fcAimGround then
+        magPt = Runtime.fcAimGround + vector3(0.0, 0.0, 1.5)
+    end
+
+    if magPt then
+        if not Runtime.fcBusy and not Runtime.fcMagnetBusy then
+            local need = {}
+            local nowT = GetGameTimer()
+            for _, v in ipairs(FindNearbyVehiclesSorted(magPt, State.freecamRange or 150.0, 16, 0)) do
+                local lastT = Runtime.fcMagnetControlled[v]
+                if not lastT or (nowT - lastT) >= 45000 or not NetworkHasControlOfEntity(v) then
+                    need[#need + 1] = v
+                end
+            end
+            if #need > 0 then
+                Runtime.fcMagnetBusy = true
+                CreateThread(function()
+                    local claimed = ClaimVehiclesBatch1ms(need, false, true)
+                    local ct = GetGameTimer()
+                    for _, v in ipairs(claimed) do Runtime.fcMagnetControlled[v] = ct end
+                    Runtime.fcMagnetBusy = false
+                end)
+            end
+        end
+        local isPlayerMag = (Runtime.fcMagnetPid ~= nil)
+        local mult = isPlayerMag and 4.8 or 3.2
+        local cap = isPlayerMag and 72.0 or 55.0
+        for v, _ in pairs(Runtime.fcMagnetControlled) do
+            if DoesEntityExist(v) and IsVehicleSeatFree(v, -1) then
+                PrepVehiclePhysics(v)
+                local dr = magPt - GetEntityCoords(v)
+                local lift = isPlayerMag and ((#dr > 2.2) and 1.8 or 0.4) or 0.0
+                SetEntityVelocity(v, Clamp(dr.x * mult, -cap, cap), Clamp(dr.y * mult, -cap, cap), Clamp(dr.z * mult + lift, -cap, cap))
+            else
+                Runtime.fcMagnetControlled[v] = nil
+            end
+        end
+    elseif next(Runtime.fcMagnetControlled) ~= nil then
+        Runtime.fcMagnetControlled = {}
+    end
+end
+
+local function TickBlackHole()
+    if not Runtime.bhActive then return end
+    local center = Runtime.bhCenter
+    if Runtime.bhTargetPid then
+        if NetworkIsPlayerActive(Runtime.bhTargetPid) then
+            local tp = GetPlayerPed(Runtime.bhTargetPid)
+            if DoesEntityExist(tp) then
+                center = GetEntityCoords(tp) + vector3(0.0, 0.0, 1.8)
+            end
+        else
+            StopBlackHole()
+            return
+        end
+    elseif State.freecam and Runtime.fcAimGround then
+        center = Runtime.fcAimGround + vector3(0.0, 0.0, 2.2)
+    end
+    if not center then return end
+
+    local force = State.blackholeForce or 70.0
+    local swirl = State.blackholeSwirl or 35.0
+    local radius = State.blackholeRadius or 12.0
+    local alive = 0
+
+    for idx = #Runtime.bhVehicles, 1, -1 do
+        local v = Runtime.bhVehicles[idx]
+        if DoesEntityExist(v) and IsVehicleSeatFree(v, -1) then
+            alive = alive + 1
+            if not NetworkHasControlOfEntity(v) then NetworkRequestControlOfEntity(v) end
+            PrepVehiclePhysics(v)
+            local dr = center - GetEntityCoords(v)
+            local dist = #dr
+            local pull = (dist > 0.1) and (dr / dist) or vector3(0.0, 0.0, 0.0)
+            local tx, ty = -dr.y, dr.x
+            local tLen = math.sqrt(tx * tx + ty * ty)
+            local swVec = (tLen > 0.1 and dist < radius * 2.5) and vector3(tx / tLen, ty / tLen, 0.0) or vector3(0.0, 0.0, 0.0)
+            local pullGain = math.min(force, dist * 3.8 + 12.0)
+            local vx = pull.x * pullGain + swVec.x * swirl
+            local vy = pull.y * pullGain + swVec.y * swirl
+            local vz = pull.z * pullGain + 0.75
+            SetEntityVelocity(v, Clamp(vx, -force, force), Clamp(vy, -force, force), Clamp(vz, -force, force))
+        else
+            table.remove(Runtime.bhVehicles, idx)
+        end
+    end
+
+    if alive == 0 then
+        StopBlackHole()
+        return
+    end
+
+    if Runtime.bhAutoBoom and GetGameTimer() >= Runtime.bhBoomAt then
+        for _, v in ipairs(Runtime.bhVehicles) do
+            if DoesEntityExist(v) then
+                pcall(ResetEntityAlpha, v)
+                DestroyVehicleNow(v)
+            end
+        end
+        StopBlackHole()
+        Notify("Black Hole detonated!")
+    end
+end
+
+local function TickDamagerFollowups(ownerPed)
+    if #Runtime.damagerFollowups == 0 then return end
+    local now = GetGameTimer()
+    for i = #Runtime.damagerFollowups, 1, -1 do
+        local f = Runtime.damagerFollowups[i]
+        if now >= f.dueMs then
+            local h = f.ped
+            if not h or h == 0 or not DoesEntityExist(h) or IsEntityDead(h) or GetEntityHealth(h) <= 0 then
+                table.remove(Runtime.damagerFollowups, i)
+            elseif not f.waited and GetEntityMaxHealth(h) > 0 and GetEntityHealth(h) >= GetEntityMaxHealth(h) then
+                f.waited = true
+                f.dueMs = now + 260
+            else
+                if NetworkHasControlOfEntity(h) then
+                    SetEntityInvincible(h, false)
+                    SetEntityProofs(h, false, false, false, false, false, false, false, false)
+                    if type(ApplyDamageToPed) == "function" then
+                        pcall(ApplyDamageToPed, h, f.dmg, false, f.wep, ownerPed)
+                    end
+                    if f.dmg >= 1000 and GetEntityHealth(h) > 0 then
+                        SetEntityHealth(h, 0)
+                    end
+                end
+                if f.ignite and GetEntityHealth(h) > 0 then
+                    pcall(StartEntityFire, h)
+                end
+                if f.retries > 0 then
+                    f.retries = f.retries - 1
+                    f.dueMs = now + 260
+                else
+                    table.remove(Runtime.damagerFollowups, i)
+                end
+            end
+        end
+    end
+end
+
+local function CollectDamagerTargets(ped, pid, sw, sh)
+    local out = {}
+    local seen = {}
+    local myC = GetEntityCoords(ped)
+    local boneId = DamagerBoneIds[State.damagerBone or 1] or 31086
+    local maxFov = Clamp(State.damagerFov or 140.0, 5.0, 1000.0)
+    local maxDist = Clamp(State.damagerMaxDist or 250.0, 1.0, 1000.0)
+
+    local function tryAddPed(tPed)
+        if not tPed or tPed == 0 or tPed == ped or seen[tPed] or not DoesEntityExist(tPed) then return end
+        seen[tPed] = true
+        if State.damagerIgnoreDead and (IsEntityDead(tPed) or GetEntityHealth(tPed) <= 0) then return end
+        local tc = GetEntityCoords(tPed)
+        if #(myC - tc) > maxDist then return end
+        if State.damagerVisibleOnly and not HasEntityClearLosToEntity(ped, tPed, 17) then return end
+        local bone = GetPedBoneCoords(tPed, boneId, 0.0, 0.0, 0.0)
+        if not bone or (bone.x == 0.0 and bone.y == 0.0 and bone.z == 0.0) then bone = tc + vector3(0.0, 0.0, 0.6) end
+        local on, sx, sy = World3dToScreen2d(bone.x, bone.y, bone.z)
+        if not on or not sx or not sy then return end
+        local sDist = math.sqrt(((sx - 0.5) * sw) ^ 2 + ((sy - 0.5) * sh) ^ 2)
+        if sDist <= maxFov then
+            out[#out + 1] = { ped = tPed, bone = bone, sx = sx, sy = sy, sDist = sDist }
+        end
+    end
+
+    for _, tPid in ipairs(GetActivePlayers()) do
+        if tPid ~= pid then tryAddPed(GetPlayerPed(tPid)) end
+    end
+    if not State.damagerIgnoreNpcs and type(GetGamePool) == "function" then
+        for _, p in ipairs(GetGamePool("CPed") or {}) do
+            if not IsPedAPlayer(p) then tryAddPed(p) end
+        end
+    end
+
+    table.sort(out, function(a, b) return a.sDist < b.sDist end)
+    return out
+end
+
+local function TickDamager(ped, pid)
+    TickDamagerFollowups(ped)
+    if not State.damagerEnabled then
+        Runtime.damagerDot = nil
+        Runtime.damagerPrevDown = false
+        Runtime.damagerPending = false
+        return
+    end
+
+    local sw, sh = 1920, 1080
+    if type(GetActiveScreenResolution) == "function" then
+        local ax, ay = GetActiveScreenResolution()
+        if ax and ay and ax > 0 and ay > 0 then sw, sh = ax, ay end
+    end
+    Runtime.damagerResH = sh
+
+    local targets = CollectDamagerTargets(ped, pid, sw, sh)
+    if #targets == 0 then
+        Runtime.damagerDot = nil
+        Runtime.damagerPrevDown = false
+        Runtime.damagerPending = false
+        return
+    end
+
+    Runtime.damagerDot = { x = targets[1].sx, y = targets[1].sy }
+
+    if Menu.open or Runtime.listeningBindKey ~= nil or State.freecam then return end
+
+    local fireCode = State.binds.damagerFire
+    if not fireCode or fireCode < 0 then return end
+    local keyDown = IsControlPressed(0, fireCode) or IsDisabledControlPressed(0, fireCode)
+    local justPressed = keyDown and not Runtime.damagerPrevDown
+    Runtime.damagerPrevDown = keyDown
+
+    local now = GetGameTimer()
+    local minInt = Clamp(State.damagerDelayMs or 400, 50, 5000)
+    local trigger = justPressed and ((now - Runtime.damagerLastShotMs) >= minInt)
+    if not trigger and not Runtime.damagerPending then return end
+
+    if State.damagerRequireWeapon then
+        local _, rawWep = GetCurrentPedWeapon(ped, true)
+        if not rawWep or rawWep == 0 or rawWep == GetHashKey("WEAPON_UNARMED") then
+            Runtime.damagerPending = false
+            return
+        end
+    end
+
+    Runtime.damagerPending = false
+    Runtime.damagerLastShotMs = now
+    CreateThread(function()
+        if State.damagerMultiTarget then
+            for i = 1, math.min(#targets, 12) do
+                FireDamagerAtPed(targets[i].ped, targets[i].bone, ped, State.damagerDamage)
+            end
+        else
+            FireDamagerAtPed(targets[1].ped, targets[1].bone, ped, State.damagerDamage)
+        end
+    end)
+end
+
+local function CollectGrandAdminRadar(ped)
+    if not State.grandAdminRadar then
+        Runtime.admRadarCache = {}
+        Runtime.admRadarLastMs = 0
+        return nil, ""
+    end
+    local now = GetGameTimer()
+    if (now - (Runtime.admRadarLastMs or 0)) >= 150 then
+        Runtime.admRadarLastMs = now
+        local myC = GetEntityCoords(ped)
+        local admins = {}
+        for _, pid in ipairs(GetActivePlayers()) do
+            local sid = GetPlayerServerId(pid)
+            local tPed = GetPlayerPed(pid)
+            local isAdm, isSpec, gId = false, false, 0
+            if type(GetStateBagValue) == "function" then
+                local ok1, vAdm = pcall(GetStateBagValue, "player:" .. tostring(sid), "rmp:AT_ADMIN")
+                local ok2, vReal = pcall(GetStateBagValue, "player:" .. tostring(sid), "rmp:IsRealAdmin")
+                local ok3, vFly = pcall(GetStateBagValue, "player:" .. tostring(sid), "rmp:is_in_fly")
+                local ok4, vSpec = pcall(GetStateBagValue, "player:" .. tostring(sid), "rmp:in_native_spectate")
+                local ok5, vId = pcall(GetStateBagValue, "player:" .. tostring(sid), "rmp:ID")
+                if ok1 and vAdm then isAdm = true end
+                if ok2 and vReal then isAdm = true end
+                if (ok3 and vFly) or (ok4 and vSpec) then isSpec = true end
+                if ok5 and tonumber(vId) then gId = tonumber(vId) end
+            end
+            if isAdm or isSpec then
+                local dist = DoesEntityExist(tPed) and #(myC - GetEntityCoords(tPed)) or 0.0
+                local idPart = (gId > 0) and string.format("#%d", gId) or string.format("S:%d", sid)
+                admins[#admins + 1] = {
+                    tag = isSpec and "SPEC/FLY" or "ADMIN",
+                    label = string.format("%s (%s)", GetPlayerName(pid) or ("ID " .. tostring(sid)), idPart),
+                    dist = string.format("%.0fm", dist),
+                    rawDist = dist,
+                }
+                if #admins >= 8 then break end
+            end
+        end
+        table.sort(admins, function(a, b) return a.rawDist < b.rawDist end)
+        local clean = {}
+        for i = 1, #admins do
+            clean[i] = { tag = admins[i].tag, label = admins[i].label, dist = admins[i].dist }
+        end
+        Runtime.admRadarCache = clean
+    end
+    local sigParts = {}
+    for i = 1, #Runtime.admRadarCache do
+        local a = Runtime.admRadarCache[i]
+        sigParts[i] = a.tag .. ":" .. a.label .. ":" .. a.dist
+    end
+    return (#Runtime.admRadarCache > 0) and Runtime.admRadarCache or nil, table.concat(sigParts, "|")
+end
+
+local function BuildKeybindsHudPayload()
+    if not State.showKeybindsHud then return nil, "" end
+    local rows = {}
+    local sigParts = {}
+    local activeMap = {
+        fly = State.flyMode,
+        noclip = State.noclip,
+        freecam = State.freecam,
+        godmode = State.godmode,
+        invisible = State.invisible,
+        fastRun = State.fastRun,
+        superJump = State.superJump,
+        noRagdoll = State.noRagdoll,
+        damagerToggle = State.damagerEnabled,
+        grandBypass = State.grandAcBypass,
+        blackholeAim = Runtime.bhActive,
+        vehGod = State.vehGod,
+        hornBoost = State.hornBoost,
+        shiftBoost = State.shiftBoost,
+    }
+    for _, b in ipairs(BindEntries) do
+        local code = State.binds[b.key]
+        if code and code >= 0 then
+            local kLbl = GetBindLabel(code)
+            local act = activeMap[b.key]
+            rows[#rows + 1] = { label = b.label, key = kLbl, active = act }
+            sigParts[#sigParts + 1] = kLbl .. ":" .. b.label .. ":" .. tostring(act)
+            if #rows >= 12 then break end
+        end
+    end
+    return (#rows > 0) and rows or nil, table.concat(sigParts, "|")
+end
+
+local function SendHudState(ped, force)
+    if not duiObj then return end
+    local now = GetGameTimer()
+    local ac = Menu.accent
+
+    local fcActive = (State.freecam == true) and (not Menu.open)
+    local total = #FreecamModes
+    local sel = Clamp(State.freecamMode or 1, 1, total)
+    local prevIdx = ((sel - 2) % total) + 1
+    local nextIdx = (sel % total) + 1
+
+    local activeTag = nil
+    if fcActive then
+        if sel == 1 and Runtime.bhActive then activeTag = "ACTIVE"
+        elseif sel == 5 and Runtime.fcMagnet then activeTag = "ON"
+        elseif sel == 6 and Runtime.fcMagnetPid then activeTag = "ON"
+        elseif sel == 9 and Runtime.fcStackPed ~= 0 then activeTag = "ON"
+        elseif sel == 10 and Runtime.fcBlowLoop then activeTag = "LOOP" end
+    end
+
+    local fcTarget = nil
+    if fcActive and Runtime.fcAimTarget and DoesEntityExist(Runtime.fcAimTarget.ped) then
+        fcTarget = string.format("%s [%dm]", Runtime.fcAimTarget.name, Runtime.fcAimTarget.dist)
+    end
+
+    local dmgOn = (State.damagerEnabled == true)
+    local dmgFovOn = dmgOn and (State.damagerDrawFov == true)
+    local dmgRainbow = dmgFovOn and (State.damagerRainbowFov == true)
+    local dmgDotOn = dmgOn and (State.damagerTargetDot == true) and (Runtime.damagerDot ~= nil)
+    local dotX = dmgDotOn and (math.floor(Runtime.damagerDot.x * 1000 + 0.5) / 1000) or 0
+    local dotY = dmgDotOn and (math.floor(Runtime.damagerDot.y * 1000 + 0.5) / 1000) or 0
+
+    local kbItems, kbSig = BuildKeybindsHudPayload()
+    local admItems, admSig = CollectGrandAdminRadar(ped)
+
+    local sig = string.format(
+        "%d,%d,%d|%s:%d:%s:%s|%s:%s:%s:%.1f:%d:%s:%.3f:%.3f|%s:%s|%s:%s",
+        ac.r, ac.g, ac.b,
+        tostring(fcActive), sel, tostring(activeTag), tostring(fcTarget),
+        tostring(dmgOn), tostring(dmgFovOn), tostring(dmgRainbow), State.damagerFov or 140.0, Runtime.damagerResH or 1080, tostring(dmgDotOn), dotX, dotY,
+        tostring(State.showKeybindsHud == true), kbSig,
+        tostring(State.grandAdminRadar == true), admSig
+    )
+
+    if not force and sig == Runtime.hudSig and not (dmgRainbow and (now - (Runtime.lastHudMs or 0)) >= 50) then
+        return
+    end
+
+    Runtime.hudSig = sig
+    Runtime.lastHudMs = now
+
+    SendDuiMessage(duiObj, json.encode({
+        type = "hud",
+        accent = { r = ac.r, g = ac.g, b = ac.b },
+        freecam = {
+            active = fcActive,
+            index = sel,
+            total = total,
+            prev = FreecamModes[prevIdx],
+            current = FreecamModes[sel],
+            next = FreecamModes[nextIdx],
+            statusTag = activeTag,
+            target = fcTarget,
+        },
+        damager = {
+            enabled = dmgOn,
+            drawFov = dmgFovOn,
+            rainbow = dmgRainbow,
+            fov = State.damagerFov or 140.0,
+            sh = Runtime.damagerResH or 1080,
+            dot = dmgDotOn and { x = dotX, y = dotY } or nil,
+        },
+        keybinds = {
+            show = (State.showKeybindsHud == true),
+            items = kbItems,
+        },
+        adminRadar = {
+            show = (State.grandAdminRadar == true),
+            items = admItems,
+        },
+    }))
+end
+
+local function TickGrandSync()
+    if not State.grandAcBypass then return end
+    local now = GetGameTimer()
+    local mask = ComputeGrandBypassMask()
+    if mask ~= Runtime.grandLastMask or (now - Runtime.grandLastSyncMs) >= 1500 then
+        Runtime.grandLastSyncMs = now
+        ApplyGrandBypass(true)
+    end
+end
+
+local function TickMovement(ped, pid)
+    SetEntityInvincible(ped, State.godmode)
+    SetPlayerInvincible(pid, State.godmode)
+
+    if (State.autoHeal or State.semiGodmode) and GetEntityHealth(ped) < GetEntityMaxHealth(ped) then
+        SetEntityHealth(ped, GetEntityMaxHealth(ped))
+    end
+    if State.autoArmor and GetPedArmour(ped) < 100 then SetPedArmour(ped, 100) end
+    if State.infStamina then RestorePlayerStamina(pid, 1.0) end
+    if State.superJump then SetSuperJumpThisFrame(pid) end
+    if State.noRagdoll or State.antiRagdoll then SetPedCanRagdoll(ped, false) end
+    if State.superSlide and IsPedOnFoot(ped) and IsControlPressed(0, 32) and IsControlPressed(0, 21) then
+        ApplyForceToEntity(ped, 1, 0.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0, true, true, true, false, true)
+    end
+
+    if State.noclip and not State.freecam then
+        local ent = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or ped
+        local c = GetEntityCoords(ent)
+        local dir = RotationToDirection(GetGameplayCamRot(2))
+        local speed = State.noclipSpeed * (IsControlPressed(0, 21) and 2.5 or 1.0)
+        FreezeEntityPosition(ent, true)
+        SetEntityCollision(ent, false, false)
+        local nx, ny, nz = c.x, c.y, c.z
+        if IsControlPressed(0, 32) then nx, ny, nz = nx + dir.x * speed, ny + dir.y * speed, nz + dir.z * speed end
+        if IsControlPressed(0, 33) then nx, ny, nz = nx - dir.x * speed, ny - dir.y * speed, nz - dir.z * speed end
+        if IsControlPressed(0, 22) then nz = nz + speed * 0.6 end
+        if IsControlPressed(0, 36) then nz = nz - speed * 0.6 end
+        SetEntityCoordsNoOffset(ent, nx, ny, nz, true, true, true)
+    elseif not State.freecam then
+        local ent = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or ped
+        if IsEntityPositionFrozen(ent) and not State.flyMode and not Runtime.fcBusy and not Runtime.bhBusy then
+            FreezeEntityPosition(ent, false)
+            SetEntityCollision(ent, true, true)
+        end
+    end
+
+    -- Smooth Fly Mode (works on foot or in vehicle, WASD + Space/Ctrl + Shift)
+    if State.flyMode and not State.noclip and not State.freecam then
+        local ent = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or ped
+        local camRot = GetGameplayCamRot(2)
+        local fwd = RotationToDirection(camRot)
+        local rz = math.rad(camRot.z)
+        local rgt = vector3(math.cos(rz), math.sin(rz), 0.0)
+        local speed = State.flySpeed * 14.0 * (IsControlPressed(0, 21) and 2.2 or 1.0)
+        local vx, vy, vz = 0.0, 0.0, 0.15
+        if IsControlPressed(0, 32) then vx, vy, vz = vx + fwd.x * speed, vy + fwd.y * speed, vz + fwd.z * speed end
+        if IsControlPressed(0, 33) then vx, vy, vz = vx - fwd.x * speed, vy - fwd.y * speed, vz - fwd.z * speed end
+        if IsControlPressed(0, 34) then vx, vy = vx - rgt.x * speed, vy - rgt.y * speed end
+        if IsControlPressed(0, 35) then vx, vy = vx + rgt.x * speed, vy + rgt.y * speed end
+        if IsControlPressed(0, 22) then vz = vz + speed * 0.7 end
+        if IsControlPressed(0, 36) then vz = vz - speed * 0.7 end
+        SetEntityVelocity(ent, vx, vy, vz)
+    end
+end
+
+local function TickVehicles(ped)
+    if not IsPedInAnyVehicle(ped, false) then return end
+    local veh = GetVehiclePedIsIn(ped, false)
+    if State.vehGod then SetEntityInvincible(veh, true); SetVehicleCanBeVisiblyDamaged(veh, false) end
+    if State.vehAutoRepair and IsVehicleDamaged(veh) then SetVehicleFixed(veh); SetVehicleDirtLevel(veh, 0.0) end
+    if State.hornBoost and IsControlPressed(0, 86) then SetVehicleForwardSpeed(veh, State.hornBoostPower) end
+    if State.shiftBoost and IsControlPressed(0, 21) then SetVehicleForwardSpeed(veh, math.max(GetEntitySpeed(veh) + 2.5, 55.0)) end
+    if State.vehicleJump and IsControlJustPressed(0, 22) and IsVehicleOnAllWheels(veh) then
+        ApplyForceToEntity(veh, 1, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
+    end
+    if State.engineBoost then SetVehicleEnginePowerMultiplier(veh, 35.0); SetVehicleEngineTorqueMultiplier(veh, 2.5) end
+    if State.instantBrake and (IsControlPressed(0, 72) or IsControlPressed(0, 76)) then SetVehicleForwardSpeed(veh, 0.0) end
+    if State.autoFlip and IsEntityUpsidedown(veh) then SetVehicleOnGroundProperly(veh) end
+    if State.flyVehicle and IsControlPressed(0, 32) then
+        local dir = RotationToDirection(GetGameplayCamRot(2))
+        SetEntityVelocity(veh, dir.x * 35.0, dir.y * 35.0, dir.z * 35.0 + 0.5)
+    end
+    if State.rainbowPaint then
+        State.rainbowHue = (State.rainbowHue + 0.005) % 1.0
+        local r, g, b = HSVToRGB(State.rainbowHue, 1.0, 1.0)
+        SetVehicleCustomPrimaryColour(veh, r, g, b)
+        SetVehicleCustomSecondaryColour(veh, r, g, b)
+    end
+end
+
+local function TickWeapons(ped, pid)
+    local _, weap = GetCurrentPedWeapon(ped, true)
+    if weap ~= 0 then
+        if State.infAmmo then SetPedInfiniteAmmo(ped, true, weap) end
+        if State.infClip then SetPedInfiniteAmmoClip(ped, true) end
+        if State.explosiveAmmo then SetExplosiveAmmoThisFrame(pid) end
+        if State.fireAmmo then SetFireAmmoThisFrame(pid) end
+        SetPlayerWeaponDamageModifier(pid, State.oneShot and 100.0 or 1.0)
+        if State.rapidFire and IsPedShooting(ped) then ClearPedTasks(ped) end
+        if State.invisibleWeapon then SetPedCurrentWeaponVisible(ped, false, false, false, false) end
+
+        if IsPedShooting(ped) then
+            if State.deleteGun then
+                local hit, _, ent = RaycastFromCamera(250.0)
+                if hit and DoesEntityExist(ent) and ent ~= ped then SetEntityAsMissionEntity(ent, true, true); DeleteEntity(ent) end
+            end
+            if State.teleportGun then
+                local hit, c = RaycastFromCamera(300.0)
+                if hit then TeleportToCoords(c.x, c.y, c.z + 1.0) end
+            end
+            if State.explosionGun then
+                local hit, c = RaycastFromCamera(300.0)
+                if hit then AddExplosion(c.x, c.y, c.z, 2, 100.0, true, false, 1.0) end
+            end
+            if State.gravityGun then
+                local hit, _, ent = RaycastFromCamera(250.0)
+                if hit and DoesEntityExist(ent) and ent ~= ped then ApplyForceToEntity(ent, 1, 0.0, 0.0, 45.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true) end
+            end
+            if State.vehicleGun then
+                local h = RequestModelSync("adder")
+                if h then
+                    local dir = RotationToDirection(GetGameplayCamRot(2))
+                    local c = GetOffsetFromEntityInWorldCoords(ped, 0.0, 3.0, 0.5)
+                    local v = CreateVehicle(h, c.x, c.y, c.z, GetEntityHeading(ped), true, false)
+                    SetEntityVelocity(v, dir.x * 80.0, dir.y * 80.0, dir.z * 80.0)
+                    SetModelAsNoLongerNeeded(h)
+                end
+            end
+            if State.pedGun then
+                local hit, c = RaycastFromCamera(250.0)
+                if hit then
+                    local h = RequestModelSync("s_m_y_clown_01")
+                    if h then CreatePed(4, h, c.x, c.y, c.z, 0.0, true, false); SetModelAsNoLongerNeeded(h) end
+                end
+            end
+        end
+    end
+
+    if State.eyesRocket and not State.freecam and IsControlJustPressed(0, 38) then
+        local camC = GetGameplayCamCoord()
+        local dir = RotationToDirection(GetGameplayCamRot(2))
+        local target = vector3(camC.x + dir.x * 120.0, camC.y + dir.y * 120.0, camC.z + dir.z * 120.0)
+        local startC = GetPedBoneCoords(ped, 31086, 0.0, 0.4, 0.0)
+        ShootSingleBulletBetweenCoords(startC.x, startC.y, startC.z, target.x, target.y, target.z, 250, true, GetHashKey("WEAPON_RPG"), ped, true, false, 1000.0)
+    end
+
+    if State.holdVehicleInHand then
+        if IsControlJustPressed(0, 246) then
+            if State.heldVehicle and DoesEntityExist(State.heldVehicle) then
+                DetachEntity(State.heldVehicle, true, true)
+                local dir = RotationToDirection(GetGameplayCamRot(2))
+                SetEntityVelocity(State.heldVehicle, dir.x * 65.0, dir.y * 65.0, dir.z * 65.0 + 12.0)
+                State.heldVehicle = nil
+            else
+                local hit, _, ent = RaycastFromCamera(15.0)
+                if hit and DoesEntityExist(ent) and IsEntityAVehicle(ent) then
+                    AttachEntityToEntity(ent, ped, 0, 0.0, 2.2, 2.2, 0.0, 0.0, 0.0, false, false, false, false, 2, true)
+                    State.heldVehicle = ent
+                end
+            end
+        end
+    elseif State.heldVehicle and DoesEntityExist(State.heldVehicle) then
+        DetachEntity(State.heldVehicle, true, true)
+        State.heldVehicle = nil
+    end
+end
+
+local function TickVisualsAndEsp(ped, pid)
+    if State.crosshair and not State.freecam then
+        DrawRect(0.5, 0.5, 0.008, 0.002, Menu.accent.r, Menu.accent.g, Menu.accent.b, 255)
+        DrawRect(0.5, 0.5, 0.0015, 0.014, Menu.accent.r, Menu.accent.g, Menu.accent.b, 255)
+    end
+    if State.lockTime then NetworkOverrideClockTime(math.floor(State.timeHour), 0, 0) end
+
+    if State.fovOverride and not State.freecam then
+        if not Runtime.customCam then Runtime.customCam = CreateCam("DEFAULT_SCRIPTED_CAMERA", true) end
+        SetCamCoord(Runtime.customCam, GetGameplayCamCoord())
+        SetCamRot(Runtime.customCam, GetGameplayCamRot(2), 2)
+        SetCamFov(Runtime.customCam, State.customFov)
+        RenderScriptCams(true, false, 0, true, false)
+    elseif Runtime.customCam then
+        RenderScriptCams(false, false, 0, true, false)
+        DestroyCam(Runtime.customCam, false)
+        Runtime.customCam = nil
+    end
+
+    if State.espBoxes or State.espSkeleton or State.espNames or State.espDistance or State.espHealth or State.espLines then
+        local myC = GetEntityCoords(ped)
+        for _, tPid in ipairs(GetActivePlayers()) do
+            if tPid ~= pid then
+                local tPed = GetPlayerPed(tPid)
+                if DoesEntityExist(tPed) and not IsEntityDead(tPed) then
+                    local tC = GetEntityCoords(tPed)
+                    local dist = #(myC - tC)
+                    if dist <= State.espRange then
+                        local onScreen, sx, sy = World3dToScreen2d(tC.x, tC.y, tC.z + 0.95)
+                        local _, _, by = World3dToScreen2d(tC.x, tC.y, tC.z - 0.95)
+                        if onScreen then
+                            local boxH = math.max(0.03, math.abs(by - sy))
+                            local boxW = boxH * 0.45
+                            local cx, cy = sx, (sy + by) / 2
+                            local ac = Menu.accent
+                            if State.espBoxes then
+                                DrawRect(cx, cy - boxH / 2, boxW, 0.0015, ac.r, ac.g, ac.b, 255)
+                                DrawRect(cx, cy + boxH / 2, boxW, 0.0015, ac.r, ac.g, ac.b, 255)
+                                DrawRect(cx - boxW / 2, cy, 0.0012, boxH, ac.r, ac.g, ac.b, 255)
+                                DrawRect(cx + boxW / 2, cy, 0.0012, boxH, ac.r, ac.g, ac.b, 255)
+                            end
+                            if State.espSkeleton then
+                                local bones = {
+                                    {31086, 39317}, {39317, 24818}, {24818, 11816},
+                                    {24818, 45509}, {45509, 61163}, {61163, 18905},
+                                    {24818, 40269}, {40269, 28252}, {28252, 57005},
+                                    {11816, 58271}, {58271, 63931}, {63931, 14201},
+                                    {11816, 51826}, {51826, 36864}, {36864, 52301}
+                                }
+                                for _, pair in ipairs(bones) do
+                                    local b1 = GetPedBoneCoords(tPed, pair[1], 0.0, 0.0, 0.0)
+                                    local b2 = GetPedBoneCoords(tPed, pair[2], 0.0, 0.0, 0.0)
+                                    DrawLine(b1.x, b1.y, b1.z, b2.x, b2.y, b2.z, ac.r, ac.g, ac.b, 235)
+                                end
+                            end
+                            if State.espHealth then
+                                local hp = math.max(0, GetEntityHealth(tPed) - 100)
+                                local maxHp = math.max(1, GetEntityMaxHealth(tPed) - 100)
+                                local ratio = math.min(1.0, hp / maxHp)
+                                DrawRect(cx - boxW / 2 - 0.004, cy, 0.002, boxH, 20, 20, 20, 200)
+                                DrawRect(cx - boxW / 2 - 0.004, cy + (boxH * (1 - ratio)) / 2, 0.002, boxH * ratio, 50, 220, 80, 255)
+                            end
+                            local parts = {}
+                            if State.espNames then
+                                table.insert(parts, State.streamerMode and ("Player #" .. GetPlayerServerId(tPid)) or (GetPlayerName(tPid) or "Player"))
+                            end
+                            if State.espDistance then table.insert(parts, string.format("[%.0fm]", dist)) end
+                            if #parts > 0 then DrawText3D(tC.x, tC.y, tC.z + 1.1, table.concat(parts, " "), 255, 255, 255) end
+                            if State.espLines then DrawLine(myC.x, myC.y, myC.z, tC.x, tC.y, tC.z, ac.r, ac.g, ac.b, 200) end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if State.espVehicles then
+        local myC = GetEntityCoords(ped)
+        local myVeh = GetVehiclePedIsIn(ped, false)
+        for _, v in ipairs(GetVehiclesPool()) do
+            if v ~= myVeh then
+                local vc = GetEntityCoords(v)
+                local dist = #(myC - vc)
+                if dist <= State.espRange then
+                    DrawText3D(vc.x, vc.y, vc.z + 1.0, string.format("%s [%.0fm]", GetDisplayNameFromVehicleModel(GetEntityModel(v)), dist), 120, 200, 255)
+                end
+            end
+        end
+    end
+end
+
+local function TickProtections(ped)
+    if State.hideHud then HideHudAndRadarThisFrame() end
+    if State.forceRadar then DisplayRadar(true) end
+    if State.antiAfk then ResetPedMovementClipset(ped, 0.0) end
+    if State.antiTaze and IsPedBeingStunned(ped, 0) then ClearPedTasksImmediately(ped) end
+    if State.antiFreeze then FreezeEntityPosition(ped, false) end
+    if State.antiFire and IsEntityOnFire(ped) then StopEntityFire(ped) end
+    if State.antiExplosion then SetEntityProofs(ped, false, true, true, false, false, false, false, false) end
+    if State.antiAttach and IsEntityAttached(ped) then DetachEntity(ped, true, false) end
+    if State.antiParticle then RemoveParticleFxInRange(GetEntityCoords(ped), 15.0) end
+end
+
 CreateThread(function()
-    local customCam = nil
-    local freeCam = nil
-    while true do
+    while Running do
         Wait(0)
         local ped = PlayerPedId()
         local pid = PlayerId()
 
-        SetEntityInvincible(ped, State.godmode)
-        SetPlayerInvincible(pid, State.godmode)
-
-        if (State.autoHeal or State.semiGodmode) and GetEntityHealth(ped) < GetEntityMaxHealth(ped) then
-            SetEntityHealth(ped, GetEntityMaxHealth(ped))
-        end
-        if State.autoArmor and GetPedArmour(ped) < 100 then SetPedArmour(ped, 100) end
-        if State.infStamina then RestorePlayerStamina(pid, 1.0) end
-        if State.superJump then SetSuperJumpThisFrame(pid) end
-        if State.noRagdoll or State.antiRagdoll then SetPedCanRagdoll(ped, false) end
-        if State.superSlide and IsPedOnFoot(ped) and IsControlPressed(0, 32) and IsControlPressed(0, 21) then
-            ApplyForceToEntity(ped, 1, 0.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0, true, true, true, false, true)
-        end
-
-        -- NOCLIP
-        if State.noclip then
-            local ent = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or ped
-            local c = GetEntityCoords(ent)
-            local dir = RotationToDirection(GetGameplayCamRot(2))
-            local speed = State.noclipSpeed * (IsControlPressed(0, 21) and 2.5 or 1.0)
-            FreezeEntityPosition(ent, true)
-            SetEntityCollision(ent, false, false)
-            local nx, ny, nz = c.x, c.y, c.z
-            if IsControlPressed(0, 32) then nx, ny, nz = nx + dir.x * speed, ny + dir.y * speed, nz + dir.z * speed end
-            if IsControlPressed(0, 33) then nx, ny, nz = nx - dir.x * speed, ny - dir.y * speed, nz - dir.z * speed end
-            if IsControlPressed(0, 22) then nz = nz + speed * 0.6 end
-            if IsControlPressed(0, 36) then nz = nz - speed * 0.6 end
-            SetEntityCoordsNoOffset(ent, nx, ny, nz, true, true, true)
-        else
-            local ent = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or ped
-            if IsEntityPositionFrozen(ent) and not State.flyMode then
-                FreezeEntityPosition(ent, false)
-                SetEntityCollision(ent, true, true)
-            end
-        end
-
-        -- FLY MODE
-        if State.flyMode and not State.noclip then
-            local dir = RotationToDirection(GetGameplayCamRot(2))
-            local speed = State.flySpeed * 12.0
-            if IsControlPressed(0, 32) then SetEntityVelocity(ped, dir.x * speed, dir.y * speed, dir.z * speed + 1.0)
-            elseif IsControlPressed(0, 22) then SetEntityVelocity(ped, 0.0, 0.0, speed * 0.6) end
-        end
-
-        -- FREECAM
-        if State.freecam then
-            if not freeCam then
-                local c = GetGameplayCamCoord()
-                freeCam = CreateCam("DEFAULT_SCRIPTED_CAMERA", true)
-                SetCamCoord(freeCam, c.x, c.y, c.z)
-                SetCamRot(freeCam, GetGameplayCamRot(2), 2)
-                RenderScriptCams(true, false, 0, true, false)
-            end
-            local camC = GetCamCoord(freeCam)
-            local camRot = GetGameplayCamRot(2)
-            local dir = RotationToDirection(camRot)
-            local speed = State.freecamSpeed * (IsControlPressed(0, 21) and 2.5 or 1.0)
-            local nx, ny, nz = camC.x, camC.y, camC.z
-            if IsControlPressed(0, 32) then nx, ny, nz = nx + dir.x * speed, ny + dir.y * speed, nz + dir.z * speed end
-            if IsControlPressed(0, 33) then nx, ny, nz = nx - dir.x * speed, ny - dir.y * speed, nz - dir.z * speed end
-            if IsControlPressed(0, 22) then nz = nz + speed * 0.6 end
-            if IsControlPressed(0, 36) then nz = nz - speed * 0.6 end
-            SetCamCoord(freeCam, nx, ny, nz)
-            SetCamRot(freeCam, camRot.x, camRot.y, camRot.z, 2)
-            SetFocusPosAndVel(nx, ny, nz, 0.0, 0.0, 0.0)
-            FreezeEntityPosition(ped, true)
-
-            if (State.freecamMagneto or State.freecamMode == 2) and IsControlPressed(0, 38) then -- E
-                local targetPos = vector3(nx + dir.x * 22.0, ny + dir.y * 22.0, nz + dir.z * 22.0)
-                local handle, v = FindFirstVehicle()
-                local ok = true
-                repeat
-                    if DoesEntityExist(v) then
-                        local vc = GetEntityCoords(v)
-                        if #(vc - targetPos) < 45.0 then
-                            local pull = (targetPos - vc) * 0.35
-                            SetEntityVelocity(v, pull.x, pull.y, pull.z + 0.5)
-                        end
-                    end
-                    ok, v = FindNextVehicle(handle)
-                until not ok
-                EndFindVehicle(handle)
-            end
-
-            -- Scroll Wheel Mode Switch in Freecam (1: Teleport, 2: Magneto, 3: Car Shoot)
-            if not Menu.open then
-                if IsControlJustPressed(0, 14) then
-                    State.freecamMode = (State.freecamMode % #FreecamModes) + 1
-                    Notify("Freecam Mode: " .. FreecamModes[State.freecamMode])
-                elseif IsControlJustPressed(0, 15) then
-                    State.freecamMode = ((State.freecamMode - 2) % #FreecamModes) + 1
-                    Notify("Freecam Mode: " .. FreecamModes[State.freecamMode])
-                end
-                if IsControlJustPressed(0, 38) or IsControlJustPressed(0, 24) then
-                    if State.freecamMode == 1 then -- Teleport
-                        TeleportToCoords(nx + dir.x * 5.0, ny + dir.y * 5.0, nz + dir.z * 5.0)
-                    elseif State.freecamMode == 3 then -- Car Shoot
-                        local h = RequestModelSync("adder")
-                        if h then
-                            local v = CreateVehicle(h, nx + dir.x * 4.0, ny + dir.y * 4.0, nz + dir.z * 4.0, camRot.z, true, false)
-                            SetEntityVelocity(v, dir.x * 75.0, dir.y * 75.0, dir.z * 75.0)
-                            SetModelAsNoLongerNeeded(h)
-                        end
-                    end
-                end
-            end
-        elseif freeCam then
-            RenderScriptCams(false, false, 0, true, false)
-            DestroyCam(freeCam, false)
-            freeCam = nil
-            ClearFocus()
-            if not State.noclip then FreezeEntityPosition(ped, false) end
-        end
-
-        -- VEHICLE
-        if IsPedInAnyVehicle(ped, false) then
-            local veh = GetVehiclePedIsIn(ped, false)
-            if State.vehGod then SetEntityInvincible(veh, true); SetVehicleCanBeVisiblyDamaged(veh, false) end
-            if State.vehAutoRepair and IsVehicleDamaged(veh) then SetVehicleFixed(veh); SetVehicleDirtLevel(veh, 0.0) end
-            if State.hornBoost and IsControlPressed(0, 86) then SetVehicleForwardSpeed(veh, State.hornBoostPower) end
-            if State.shiftBoost and IsControlPressed(0, 21) then SetVehicleForwardSpeed(veh, math.max(GetEntitySpeed(veh) + 2.5, 55.0)) end
-            if State.vehicleJump and IsControlJustPressed(0, 22) and IsVehicleOnAllWheels(veh) then
-                ApplyForceToEntity(veh, 1, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
-            end
-            if State.engineBoost then SetVehicleEnginePowerMultiplier(veh, 35.0); SetVehicleEngineTorqueMultiplier(veh, 2.5) end
-            if State.instantBrake and (IsControlPressed(0, 72) or IsControlPressed(0, 76)) then SetVehicleForwardSpeed(veh, 0.0) end
-            if State.autoFlip and IsEntityUpsidedown(veh) then SetVehicleOnGroundProperly(veh) end
-            if State.flyVehicle and IsControlPressed(0, 32) then
-                local dir = RotationToDirection(GetGameplayCamRot(2))
-                SetEntityVelocity(veh, dir.x * 35.0, dir.y * 35.0, dir.z * 35.0 + 0.5)
-            end
-            if State.rainbowPaint then
-                State.rainbowHue = (State.rainbowHue + 0.005) % 1.0
-                local r, g, b = HSVToRGB(State.rainbowHue, 1.0, 1.0)
-                SetVehicleCustomPrimaryColour(veh, r, g, b)
-                SetVehicleCustomSecondaryColour(veh, r, g, b)
-            end
-        end
-
-        -- WEAPONS
-        local _, weap = GetCurrentPedWeapon(ped, true)
-        if weap ~= 0 then
-            if State.infAmmo then SetPedInfiniteAmmo(ped, true, weap) end
-            if State.infClip then SetPedInfiniteAmmoClip(ped, true) end
-            if State.explosiveAmmo then SetExplosiveAmmoThisFrame(pid) end
-            if State.fireAmmo then SetFireAmmoThisFrame(pid) end
-            SetPlayerWeaponDamageModifier(pid, State.oneShot and 100.0 or 1.0)
-            if State.rapidFire and IsPedShooting(ped) then ClearPedTasks(ped) end
-            if State.invisibleWeapon then SetPedCurrentWeaponVisible(ped, false, false, false, false) end
-
-            if IsPedShooting(ped) then
-                if State.deleteGun then
-                    local hit, _, ent = RaycastFromCamera(250.0)
-                    if hit and DoesEntityExist(ent) and ent ~= ped then SetEntityAsMissionEntity(ent, true, true); DeleteEntity(ent) end
-                end
-                if State.teleportGun then
-                    local hit, c = RaycastFromCamera(300.0)
-                    if hit then TeleportToCoords(c.x, c.y, c.z + 1.0) end
-                end
-                if State.explosionGun then
-                    local hit, c = RaycastFromCamera(300.0)
-                    if hit then AddExplosion(c.x, c.y, c.z, 2, 100.0, true, false, 1.0) end
-                end
-                if State.gravityGun then
-                    local hit, _, ent = RaycastFromCamera(250.0)
-                    if hit and DoesEntityExist(ent) and ent ~= ped then ApplyForceToEntity(ent, 1, 0.0, 0.0, 45.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true) end
-                end
-                if State.vehicleGun then
-                    local h = RequestModelSync("adder")
-                    if h then
-                        local dir = RotationToDirection(GetGameplayCamRot(2))
-                        local c = GetOffsetFromEntityInWorldCoords(ped, 0.0, 3.0, 0.5)
-                        local v = CreateVehicle(h, c.x, c.y, c.z, GetEntityHeading(ped), true, false)
-                        SetEntityVelocity(v, dir.x * 80.0, dir.y * 80.0, dir.z * 80.0)
-                        SetModelAsNoLongerNeeded(h)
-                    end
-                end
-                if State.pedGun then
-                    local hit, c = RaycastFromCamera(250.0)
-                    if hit then
-                        local h = RequestModelSync("s_m_y_clown_01")
-                        if h then CreatePed(4, h, c.x, c.y, c.z, 0.0, true, false); SetModelAsNoLongerNeeded(h) end
-                    end
-                end
-            end
-        end
-
-        -- EYES ROCKET & HOLD VEHICLE IN HAND
-        if State.eyesRocket and IsControlJustPressed(0, 38) then -- E
-            local camC = GetGameplayCamCoord()
-            local dir = RotationToDirection(GetGameplayCamRot(2))
-            local target = vector3(camC.x + dir.x * 120.0, camC.y + dir.y * 120.0, camC.z + dir.z * 120.0)
-            local startC = GetPedBoneCoords(ped, 31086, 0.0, 0.4, 0.0)
-            ShootSingleBulletBetweenCoords(startC.x, startC.y, startC.z, target.x, target.y, target.z, 250, true, GetHashKey("WEAPON_RPG"), ped, true, false, 1000.0)
-        end
-
-        if State.holdVehicleInHand then
-            if IsControlJustPressed(0, 246) then -- Y
-                if State.heldVehicle and DoesEntityExist(State.heldVehicle) then
-                    DetachEntity(State.heldVehicle, true, true)
-                    local dir = RotationToDirection(GetGameplayCamRot(2))
-                    SetEntityVelocity(State.heldVehicle, dir.x * 65.0, dir.y * 65.0, dir.z * 65.0 + 12.0)
-                    State.heldVehicle = nil
-                else
-                    local hit, _, ent = RaycastFromCamera(15.0)
-                    if hit and DoesEntityExist(ent) and IsEntityAVehicle(ent) then
-                        AttachEntityToEntity(ent, ped, 0, 0.0, 2.2, 2.2, 0.0, 0.0, 0.0, false, false, false, false, 2, true)
-                        State.heldVehicle = ent
-                    end
-                end
-            end
-        elseif State.heldVehicle and DoesEntityExist(State.heldVehicle) then
-            DetachEntity(State.heldVehicle, true, true)
-            State.heldVehicle = nil
-        end
-
-        -- VISUALS
-        if State.crosshair then
-            DrawRect(0.5, 0.5, 0.008, 0.002, Menu.accent.r, Menu.accent.g, Menu.accent.b, 255)
-            DrawRect(0.5, 0.5, 0.0015, 0.014, Menu.accent.r, Menu.accent.g, Menu.accent.b, 255)
-        end
-        if State.lockTime then NetworkOverrideClockTime(math.floor(State.timeHour), 0, 0) end
-        if State.fovOverride then
-            if not customCam then customCam = CreateCam("DEFAULT_SCRIPTED_CAMERA", true) end
-            SetCamCoord(customCam, GetGameplayCamCoord())
-            SetCamRot(customCam, GetGameplayCamRot(2), 2)
-            SetCamFov(customCam, State.customFov)
-            RenderScriptCams(true, false, 0, true, false)
-        elseif customCam then
-            RenderScriptCams(false, false, 0, true, false)
-            DestroyCam(customCam, false)
-            customCam = nil
-        end
-
-        -- ESP
-        if State.espBoxes or State.espSkeleton or State.espNames or State.espDistance or State.espHealth or State.espLines then
-            local myC = GetEntityCoords(ped)
-            for _, tPid in ipairs(GetActivePlayers()) do
-                if tPid ~= pid then
-                    local tPed = GetPlayerPed(tPid)
-                    if DoesEntityExist(tPed) and not IsEntityDead(tPed) then
-                        local tC = GetEntityCoords(tPed)
-                        local dist = #(myC - tC)
-                        if dist <= State.espRange then
-                            local onScreen, sx, sy = World3dToScreen2d(tC.x, tC.y, tC.z + 0.95)
-                            local _, _, by = World3dToScreen2d(tC.x, tC.y, tC.z - 0.95)
-                            if onScreen then
-                                local boxH = math.max(0.03, math.abs(by - sy))
-                                local boxW = boxH * 0.45
-                                local cx, cy = sx, (sy + by) / 2
-                                local ac = Menu.accent
-                                if State.espBoxes then
-                                    DrawRect(cx, cy - boxH / 2, boxW, 0.0015, ac.r, ac.g, ac.b, 255)
-                                    DrawRect(cx, cy + boxH / 2, boxW, 0.0015, ac.r, ac.g, ac.b, 255)
-                                    DrawRect(cx - boxW / 2, cy, 0.0012, boxH, ac.r, ac.g, ac.b, 255)
-                                    DrawRect(cx + boxW / 2, cy, 0.0012, boxH, ac.r, ac.g, ac.b, 255)
-                                end
-                                if State.espSkeleton then
-                                    local bones = {
-                                        {31086, 39317}, {39317, 24818}, {24818, 11816},
-                                        {24818, 45509}, {45509, 61163}, {61163, 18905},
-                                        {24818, 40269}, {40269, 28252}, {28252, 57005},
-                                        {11816, 58271}, {58271, 63931}, {63931, 14201},
-                                        {11816, 51826}, {51826, 36864}, {36864, 52301}
-                                    }
-                                    for _, pair in ipairs(bones) do
-                                        local b1 = GetPedBoneCoords(tPed, pair[1], 0.0, 0.0, 0.0)
-                                        local b2 = GetPedBoneCoords(tPed, pair[2], 0.0, 0.0, 0.0)
-                                        DrawLine(b1.x, b1.y, b1.z, b2.x, b2.y, b2.z, ac.r, ac.g, ac.b, 235)
-                                    end
-                                end
-                                if State.espHealth then
-                                    local hp = math.max(0, GetEntityHealth(tPed) - 100)
-                                    local maxHp = math.max(1, GetEntityMaxHealth(tPed) - 100)
-                                    local ratio = math.min(1.0, hp / maxHp)
-                                    DrawRect(cx - boxW / 2 - 0.004, cy, 0.002, boxH, 20, 20, 20, 200)
-                                    DrawRect(cx - boxW / 2 - 0.004, cy + (boxH * (1 - ratio)) / 2, 0.002, boxH * ratio, 50, 220, 80, 255)
-                                end
-                                local parts = {}
-                                if State.espNames then
-                                    table.insert(parts, State.streamerMode and ("Player #" .. GetPlayerServerId(tPid)) or (GetPlayerName(tPid) or "Player"))
-                                end
-                                if State.espDistance then table.insert(parts, string.format("[%.0fm]", dist)) end
-                                if #parts > 0 then DrawText3D(tC.x, tC.y, tC.z + 1.1, table.concat(parts, " "), 255, 255, 255) end
-                                if State.espLines then DrawLine(myC.x, myC.y, myC.z, tC.x, tC.y, tC.z, ac.r, ac.g, ac.b, 200) end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-
-        if State.espVehicles then
-            local myC = GetEntityCoords(ped)
-            local myVeh = GetVehiclePedIsIn(ped, false)
-            local handle, v = FindFirstVehicle()
-            local ok = true
-            repeat
-                if DoesEntityExist(v) and v ~= myVeh then
-                    local vc = GetEntityCoords(v)
-                    local dist = #(myC - vc)
-                    if dist <= State.espRange then
-                        DrawText3D(vc.x, vc.y, vc.z + 1.0, string.format("%s [%.0fm]", GetDisplayNameFromVehicleModel(GetEntityModel(v)), dist), 120, 200, 255)
-                    end
-                end
-                ok, v = FindNextVehicle(handle)
-            until not ok
-            EndFindVehicle(handle)
-        end
-
-        -- FIVEM
-        if State.hideHud then HideHudAndRadarThisFrame() end
-        if State.forceRadar then DisplayRadar(true) end
-        if State.antiAfk then ResetPedMovementClipset(ped, 0.0) end
-
-        -- PROTECTIONS
-        if State.antiTaze and IsPedBeingStunned(ped, 0) then ClearPedTasksImmediately(ped) end
-        if State.antiFreeze then FreezeEntityPosition(ped, false) end
-        if State.antiFire and IsEntityOnFire(ped) then StopEntityFire(ped) end
-        if State.antiExplosion then SetEntityProofs(ped, false, true, true, false, false, false, false, false) end
-        if State.antiAttach and IsEntityAttached(ped) then DetachEntity(ped, true, false) end
-        if State.antiParticle then RemoveParticleFxInRange(GetEntityCoords(ped), 15.0) end
+        TickMovement(ped, pid)
+        TickFreecam(ped, pid)
+        TickBlackHole()
+        TickDamager(ped, pid)
+        TickVehicles(ped)
+        TickWeapons(ped, pid)
+        TickVisualsAndEsp(ped, pid)
+        TickProtections(ped)
+        TickGrandSync()
+        SendHudState(ped, false)
     end
 end)
+
+_G.__PhantomAsciStop = function()
+    if not Running then return end
+    Running = false
+    Menu.open = false
+    State.freecam = false
+    State.damagerEnabled = false
+    State.showKeybindsHud = false
+    State.grandAdminRadar = false
+    local ped = PlayerPedId()
+    StopFreecam(ped)
+    StopBlackHole()
+    ClearLocalOnlyPed()
+    if Runtime.customCam then
+        RenderScriptCams(false, false, 0, true, false)
+        if DoesCamExist(Runtime.customCam) then DestroyCam(Runtime.customCam, false) end
+        Runtime.customCam = nil
+    end
+    if State.heldVehicle and DoesEntityExist(State.heldVehicle) then
+        DetachEntity(State.heldVehicle, true, true)
+        State.heldVehicle = nil
+    end
+    if ped and DoesEntityExist(ped) then
+        FreezeEntityPosition(ped, false)
+        SetEntityCollision(ped, true, true)
+        SetEntityInvincible(ped, false)
+        SetEntityVisible(ped, true, false)
+    end
+    SetPlayerInvincible(PlayerId(), false)
+    SetRunSprintMultiplierForPlayer(PlayerId(), 1.0)
+    if State.grandAcBypass then
+        pcall(ApplyGrandBypass, false)
+    end
+    if duiObj then
+        pcall(SendDuiMessage, duiObj, json.encode({
+            type = "hud",
+            freecam = { active = false },
+            damager = { enabled = false },
+            keybinds = { show = false },
+            adminRadar = { show = false },
+        }))
+        pcall(DestroyDui, duiObj)
+        duiObj = nil
+    end
+    _G.__PhantomAsciStop = nil
+end

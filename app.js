@@ -5,6 +5,22 @@ const footerCounter = document.getElementById("footer-counter");
 const descText = document.getElementById("desc-text");
 const watermark = document.getElementById("watermark");
 const wmInfo = document.getElementById("wm-info");
+const freecamHud = document.getElementById("freecam-hud");
+const fcCrosshair = document.getElementById("fc-crosshair");
+const fcTargetPill = document.getElementById("fc-target-pill");
+const fcCounter = document.getElementById("fc-counter");
+const fcPrev = document.getElementById("fc-prev");
+const fcActiveLabel = document.getElementById("fc-active-label");
+const fcActiveTag = document.getElementById("fc-active-tag");
+const fcNext = document.getElementById("fc-next");
+const damagerFovEl = document.getElementById("damager-fov");
+const damagerDotEl = document.getElementById("damager-dot");
+const keybindsHud = document.getElementById("keybinds-hud");
+const keybindsCount = document.getElementById("keybinds-count");
+const keybindsList = document.getElementById("keybinds-list");
+const adminRadarHud = document.getElementById("admin-radar-hud");
+const adminRadarCount = document.getElementById("admin-radar-count");
+const adminRadarList = document.getElementById("admin-radar-list");
 
 const isFiveM = typeof GetParentResourceName === "function";
 
@@ -179,11 +195,147 @@ function renderMenu(payload) {
     footerCounter.textContent = `${items.length > 0 ? cursor : 0} / ${items.length}`;
 }
 
+function renderHud(payload) {
+    if (payload.accent) {
+        setAccent(payload.accent.r, payload.accent.g, payload.accent.b);
+    }
+
+    // Freecam Scroll HUD
+    const fc = payload.freecam;
+    if (fc && fc.active) {
+        freecamHud.classList.remove("hidden");
+        fcCounter.textContent = `${fc.index || 1} / ${fc.total || 1}`;
+        fcPrev.textContent = fc.prev || "";
+        fcActiveLabel.textContent = fc.current || "";
+        fcNext.textContent = fc.next || "";
+
+        if (fc.statusTag) {
+            fcActiveTag.textContent = fc.statusTag;
+            fcActiveTag.classList.remove("hidden");
+        } else {
+            fcActiveTag.classList.add("hidden");
+        }
+
+        if (fc.target) {
+            fcCrosshair.classList.add("locked");
+            fcTargetPill.textContent = fc.target;
+            fcTargetPill.classList.remove("hidden");
+        } else {
+            fcCrosshair.classList.remove("locked");
+            fcTargetPill.classList.add("hidden");
+        }
+    } else {
+        freecamHud.classList.add("hidden");
+    }
+
+    // Damager FOV & Target Lock Dot
+    const dmg = payload.damager;
+    if (dmg && dmg.enabled && dmg.drawFov && dmg.fov > 0) {
+        const sh = dmg.sh || 1080;
+        const sizeVh = Math.max(1.5, ((dmg.fov * 2) / sh) * 100);
+        damagerFovEl.style.width = `${sizeVh}vh`;
+        damagerFovEl.style.height = `${sizeVh}vh`;
+        if (dmg.rainbow) {
+            const hue = Math.floor((Date.now() * 0.08) % 360);
+            damagerFovEl.style.borderColor = `hsla(${hue}, 95%, 62%, 0.82)`;
+            damagerFovEl.style.boxShadow = `0 0 12px hsla(${hue}, 95%, 62%, 0.30)`;
+        } else {
+            damagerFovEl.style.borderColor = "rgba(245, 90, 105, 0.78)";
+            damagerFovEl.style.boxShadow = "0 0 10px rgba(245, 90, 105, 0.22)";
+        }
+        damagerFovEl.classList.remove("hidden");
+    } else {
+        damagerFovEl.classList.add("hidden");
+    }
+
+    if (dmg && dmg.enabled && dmg.dot) {
+        damagerDotEl.style.left = `${dmg.dot.x * 100}vw`;
+        damagerDotEl.style.top = `${dmg.dot.y * 100}vh`;
+        damagerDotEl.classList.remove("hidden");
+    } else {
+        damagerDotEl.classList.add("hidden");
+    }
+
+    // Keybinds HUD
+    const binds = payload.keybinds;
+    if (binds && binds.show && Array.isArray(binds.items) && binds.items.length > 0) {
+        keybindsHud.classList.remove("hidden");
+        keybindsCount.textContent = String(binds.items.length);
+        keybindsList.innerHTML = "";
+        binds.items.forEach((b) => {
+            const row = document.createElement("div");
+            row.className = "hud-row";
+
+            const left = document.createElement("div");
+            left.className = "hud-row-left";
+            const badge = document.createElement("span");
+            badge.className = "bind-badge";
+            badge.textContent = b.key;
+            const lbl = document.createElement("span");
+            lbl.className = "hud-row-label";
+            lbl.textContent = b.label;
+            left.appendChild(badge);
+            left.appendChild(lbl);
+            row.appendChild(left);
+
+            if (typeof b.active === "boolean") {
+                const st = document.createElement("span");
+                st.className = "hud-state" + (b.active ? " on" : "");
+                st.textContent = b.active ? "ON" : "OFF";
+                row.appendChild(st);
+            }
+            keybindsList.appendChild(row);
+        });
+    } else {
+        keybindsHud.classList.add("hidden");
+    }
+
+    // Grand Admin Radar
+    const adm = payload.adminRadar;
+    if (adm && adm.show) {
+        adminRadarHud.classList.remove("hidden");
+        const list = Array.isArray(adm.items) ? adm.items : [];
+        adminRadarCount.textContent = String(list.length);
+        adminRadarList.innerHTML = "";
+        if (list.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "hud-empty";
+            empty.textContent = "Clear";
+            adminRadarList.appendChild(empty);
+        } else {
+            list.forEach((a) => {
+                const row = document.createElement("div");
+                row.className = "hud-row";
+                const left = document.createElement("div");
+                left.className = "hud-row-left";
+                const tag = document.createElement("span");
+                tag.className = "hud-state adm";
+                tag.textContent = a.tag || "ADMIN";
+                const lbl = document.createElement("span");
+                lbl.className = "hud-row-label";
+                lbl.textContent = a.label || "";
+                left.appendChild(tag);
+                left.appendChild(lbl);
+                row.appendChild(left);
+                const dist = document.createElement("span");
+                dist.className = "hud-card-meta";
+                dist.textContent = a.dist || "";
+                row.appendChild(dist);
+                adminRadarList.appendChild(row);
+            });
+        }
+    } else {
+        adminRadarHud.classList.add("hidden");
+    }
+}
+
 window.addEventListener("message", (event) => {
     const data = event.data;
     if (!data) return;
     if (data.type === "render") {
         renderMenu(data);
+    } else if (data.type === "hud") {
+        renderHud(data);
     }
 });
 

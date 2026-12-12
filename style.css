@@ -454,3 +454,375 @@ body {
     background: var(--accent);
     flex-shrink: 0;
 }
+
+/* ==========================================================================
+   Freecam Scroll HUD & Crosshair
+   ========================================================================== */
+.freecam-hud {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 20;
+}
+
+.fc-crosshair {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    width: 18px;
+    height: 18px;
+    transform: translate(-50%, -50%);
+}
+
+.fc-line {
+    position: absolute;
+    background: rgba(255, 255, 255, 0.85);
+    box-shadow: 0 0 4px rgba(0, 0, 0, 0.85);
+    border-radius: 1px;
+}
+
+.fc-h {
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 1.5px;
+    transform: translateY(-50%);
+}
+
+.fc-v {
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1.5px;
+    transform: translateX(-50%);
+}
+
+.fc-center {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: #111115;
+    transform: translate(-50%, -50%);
+}
+
+.fc-crosshair.locked .fc-line {
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent-glow);
+}
+
+.fc-target-pill {
+    position: fixed;
+    left: 50%;
+    top: calc(50% + 18px);
+    transform: translateX(-50%);
+    padding: 4px 10px;
+    background: var(--bg-main);
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #ffffff;
+    letter-spacing: 0.3px;
+    white-space: nowrap;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55), 0 0 12px var(--accent-soft);
+}
+
+.fc-scroll-card {
+    position: fixed;
+    left: 50%;
+    bottom: 28px;
+    transform: translateX(-50%);
+    width: 360px;
+    background: var(--bg-main);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.65);
+}
+
+.fc-top-glow {
+    height: 2px;
+    width: 100%;
+    background: linear-gradient(90deg, transparent 0%, var(--accent) 50%, transparent 100%);
+}
+
+.fc-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 12px;
+    background: rgba(8, 8, 11, 0.88);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.fc-title-group {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.fc-badge {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: var(--accent);
+}
+
+.fc-sub {
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.8px;
+    color: var(--text-muted);
+}
+
+.fc-counter {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+}
+
+.fc-wheel {
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.fc-row {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.fc-neighbor {
+    color: rgba(209, 213, 219, 0.48);
+    font-size: 11px;
+    font-weight: 500;
+    transform: scale(0.96);
+}
+
+.fc-active {
+    position: relative;
+    height: 34px;
+    justify-content: space-between;
+    background: linear-gradient(90deg, var(--accent-soft) 0%, rgba(255, 255, 255, 0.05) 50%, var(--accent-soft) 100%);
+    border: 1px solid rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.35);
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 700;
+    box-shadow: 0 0 14px var(--accent-soft);
+}
+
+.fc-active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 5px;
+    bottom: 5px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+}
+
+.fc-active-arrow {
+    color: var(--accent);
+    font-size: 15px;
+    font-weight: 800;
+    width: 14px;
+}
+
+.fc-active-label {
+    flex: 1;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.fc-status-pill {
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #111115;
+    background: var(--accent);
+}
+
+.fc-hints {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 6px 10px;
+    background: rgba(8, 8, 11, 0.92);
+    border-top: 1px solid var(--border-subtle);
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
+.fc-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.fc-hint kbd {
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-size: 9px;
+    font-weight: 700;
+    color: var(--accent);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-family: inherit;
+}
+
+/* ==========================================================================
+   Damager FOV & Target Dot
+   ========================================================================== */
+.damager-fov {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    border: 1.5px solid rgba(245, 90, 105, 0.78);
+    box-shadow: 0 0 10px rgba(245, 90, 105, 0.22);
+    pointer-events: none;
+    z-index: 15;
+}
+
+.damager-dot {
+    position: fixed;
+    width: 8px;
+    height: 8px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: #ff4757;
+    border: 1.5px solid #ffffff;
+    box-shadow: 0 0 10px rgba(255, 71, 87, 0.9);
+    pointer-events: none;
+    z-index: 16;
+}
+
+/* ==========================================================================
+   Keybinds & Staff Radar HUD Cards
+   ========================================================================== */
+.hud-card {
+    position: fixed;
+    min-width: 200px;
+    max-width: 280px;
+    background: var(--bg-main);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    overflow: hidden;
+    pointer-events: none;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+    z-index: 14;
+}
+
+.keybinds-hud {
+    left: 20px;
+    bottom: 24px;
+    border-left: 3px solid var(--accent);
+}
+
+.admin-radar-hud {
+    right: 20px;
+    top: 56px;
+    border-right: 3px solid #ff5768;
+}
+
+.hud-card-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: rgba(8, 8, 11, 0.9);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.hud-card-title {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.9px;
+    color: var(--accent);
+}
+
+.hud-card-title.admin {
+    color: #ff5768;
+}
+
+.hud-card-meta {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--text-muted);
+}
+
+.hud-card-meta.admin {
+    color: #ff5768;
+}
+
+.hud-card-list {
+    padding: 5px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.hud-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11px;
+    color: #e5e7eb;
+}
+
+.hud-row-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow: hidden;
+}
+
+.hud-row-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.hud-state {
+    font-size: 9.5px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-muted);
+}
+
+.hud-state.on {
+    background: rgba(55, 215, 120, 0.18);
+    color: #4ade80;
+}
+
+.hud-state.adm {
+    background: rgba(255, 87, 104, 0.18);
+    color: #ff6b7a;
+}
+
+.hud-empty {
+    font-size: 10.5px;
+    color: var(--text-muted);
+}

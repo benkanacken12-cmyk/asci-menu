@@ -17,6 +17,64 @@
         <span id="wm-info">FiveM</span>
     </div>
 
+    <!-- Damager FOV Ring & Target Dot -->
+    <div id="damager-fov" class="damager-fov hidden"></div>
+    <div id="damager-dot" class="damager-dot hidden"></div>
+
+    <!-- Keybinds Overlay Card -->
+    <div id="keybinds-hud" class="hud-card keybinds-hud hidden">
+        <div class="hud-card-hdr">
+            <span class="hud-card-title">KEYBINDS</span>
+            <span id="keybinds-count" class="hud-card-meta">0</span>
+        </div>
+        <div id="keybinds-list" class="hud-card-list"></div>
+    </div>
+
+    <!-- Grand Admin Radar Card -->
+    <div id="admin-radar-hud" class="hud-card admin-radar-hud hidden">
+        <div class="hud-card-hdr">
+            <span class="hud-card-title admin">STAFF RADAR</span>
+            <span id="admin-radar-count" class="hud-card-meta admin">0</span>
+        </div>
+        <div id="admin-radar-list" class="hud-card-list"></div>
+    </div>
+
+    <!-- Freecam Crosshair & Scroll Wheel HUD -->
+    <div id="freecam-hud" class="freecam-hud hidden">
+        <div id="fc-crosshair" class="fc-crosshair">
+            <span class="fc-line fc-h"></span>
+            <span class="fc-line fc-v"></span>
+            <span class="fc-center"></span>
+        </div>
+        <div id="fc-target-pill" class="fc-target-pill hidden"></div>
+
+        <div class="fc-scroll-card">
+            <div class="fc-top-glow"></div>
+            <div class="fc-header">
+                <div class="fc-title-group">
+                    <span class="fc-badge">FREECAM</span>
+                    <span class="fc-sub">SCROLL MENU</span>
+                </div>
+                <span id="fc-counter" class="fc-counter">1 / 14</span>
+            </div>
+            <div class="fc-wheel">
+                <div id="fc-prev" class="fc-row fc-neighbor"></div>
+                <div class="fc-row fc-active">
+                    <span class="fc-active-arrow">›</span>
+                    <span id="fc-active-label" class="fc-active-label"></span>
+                    <span id="fc-active-tag" class="fc-status-pill hidden"></span>
+                </div>
+                <div id="fc-next" class="fc-row fc-neighbor"></div>
+            </div>
+            <div class="fc-hints">
+                <span class="fc-hint"><kbd>WASD</kbd> Move</span>
+                <span class="fc-hint"><kbd>SHIFT</kbd> Fast</span>
+                <span class="fc-hint"><kbd>SCROLL</kbd> Mode</span>
+                <span class="fc-hint"><kbd>LMB</kbd>/<kbd>E</kbd> Run</span>
+            </div>
+        </div>
+    </div>
+
     <!-- Main ASCI Menu Container -->
     <div id="asci-wrapper" class="asci-wrapper hidden">
         <div id="asci-menu" class="asci-menu">
