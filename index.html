@@ -17,6 +17,65 @@
         <span id="wm-info">FiveM</span>
     </div>
 
+    <!-- Inject Auto-Loader Overlay -->
+    <div id="loader-overlay" class="loader-overlay">
+        <div class="loader-card">
+            <div class="loader-top-bar"></div>
+            <div class="loader-head">
+                <svg class="loader-logo" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M32 6C19 6 11 15 11 28V52L18 46L25 53L32 46L39 53L46 46L53 52V28C53 15 45 6 32 6Z" fill="url(#phantomLoaderGrad)" stroke="#111115" stroke-width="2.2" stroke-linejoin="round"/>
+                    <path d="M20 26L27 29L21 32Z" fill="#111115"/>
+                    <path d="M44 26L37 29L43 32Z" fill="#111115"/>
+                    <path d="M26 38H38" stroke="#111115" stroke-width="2.2" stroke-linecap="round"/>
+                    <defs>
+                        <linearGradient id="phantomLoaderGrad" x1="11" y1="6" x2="53" y2="53" gradientUnits="userSpaceOnUse">
+                            <stop stop-color="#FFE680"/>
+                            <stop offset="0.55" stop-color="#F5B92D"/>
+                            <stop offset="1" stop-color="#B87A05"/>
+                        </linearGradient>
+                    </defs>
+                </svg>
+                <div class="loader-brand">
+                    <span class="loader-title">PHANTOM</span>
+                    <span class="loader-sub">INITIALIZING RUNTIME</span>
+                </div>
+            </div>
+            <div class="loader-bar-track">
+                <div id="loader-bar-fill" class="loader-bar-fill" style="width: 18%;"></div>
+            </div>
+            <div class="loader-meta">
+                <span id="loader-status" class="loader-status">Injecting core modules...</span>
+                <span id="loader-pct" class="loader-pct">18%</span>
+            </div>
+            <div class="loader-hint">
+                <span>Menu: <kbd id="loader-menu-key">F5</kbd></span>
+                <span>Bind Feature: <kbd>F9</kbd></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Interactive Press-Key-To-Bind Modal (F9) -->
+    <div id="bind-modal" class="bind-modal hidden">
+        <div class="bind-modal-card">
+            <div class="bind-modal-glow"></div>
+            <div class="bind-modal-hdr">
+                <span class="bind-modal-badge">KEYBIND</span>
+                <span class="bind-modal-hotkey">F9 BIND</span>
+            </div>
+            <div id="bind-modal-feature" class="bind-modal-feature">Fly Mode</div>
+            <div class="bind-modal-prompt">
+                <span class="bind-modal-pulse"></span>
+                <span>PRESS KEY TO BIND</span>
+            </div>
+            <div id="bind-modal-current" class="bind-modal-current">Current: Unbound</div>
+            <div class="bind-modal-hints">
+                <span><kbd>ANY KEY</kbd> Bind</span>
+                <span><kbd>BACKSPACE</kbd> Clear</span>
+                <span><kbd>ESC</kbd> Cancel</span>
+            </div>
+        </div>
+    </div>
+
     <!-- Damager FOV Ring & Target Dot -->
     <div id="damager-fov" class="damager-fov hidden"></div>
     <div id="damager-dot" class="damager-dot hidden"></div>
@@ -111,7 +170,7 @@
 
             <!-- Footer -->
             <div class="asci-footer">
-                <span class="footer-left">phantom.menu</span>
+                <span class="footer-left">phantom.menu • F9 Bind</span>
                 <span id="footer-counter" class="footer-right">1 / 8</span>
             </div>
         </div>

@@ -21,6 +21,14 @@ const keybindsList = document.getElementById("keybinds-list");
 const adminRadarHud = document.getElementById("admin-radar-hud");
 const adminRadarCount = document.getElementById("admin-radar-count");
 const adminRadarList = document.getElementById("admin-radar-list");
+const loaderOverlay = document.getElementById("loader-overlay");
+const loaderBarFill = document.getElementById("loader-bar-fill");
+const loaderStatus = document.getElementById("loader-status");
+const loaderPct = document.getElementById("loader-pct");
+const loaderMenuKey = document.getElementById("loader-menu-key");
+const bindModal = document.getElementById("bind-modal");
+const bindModalFeature = document.getElementById("bind-modal-feature");
+const bindModalCurrent = document.getElementById("bind-modal-current");
 
 const isFiveM = typeof GetParentResourceName === "function";
 
@@ -135,6 +143,13 @@ function renderMenu(payload) {
             warn.className = "warn-badge";
             warn.textContent = "▲";
             right.appendChild(warn);
+        }
+
+        if (item.bind) {
+            const bdg = document.createElement("span");
+            bdg.className = "bind-badge";
+            bdg.textContent = item.bind;
+            right.appendChild(bdg);
         }
 
         if (item.type === "submenu") {
@@ -327,21 +342,95 @@ function renderHud(payload) {
     } else {
         adminRadarHud.classList.add("hidden");
     }
+
+    // Press-Key-To-Bind Modal
+    const bp = payload.bindPrompt;
+    if (bp && bp.active) {
+        bindModalFeature.textContent = bp.feature || "Feature";
+        bindModalCurrent.textContent = `Current: ${bp.current || "None"}`;
+        bindModal.classList.remove("hidden");
+    } else {
+        bindModal.classList.add("hidden");
+    }
+}
+
+let loaderDrivenByLua = false;
+let loaderBootPct = 18;
+const loaderFallbackSteps = [
+    { pct: 42, status: "Loading PHANTOM hooks..." },
+    { pct: 74, status: "Initializing bypass & binds..." },
+    { pct: 95, status: "Finalizing interface..." },
+];
+let loaderFallbackStep = 0;
+const loaderFallbackTimer = setInterval(() => {
+    if (loaderDrivenByLua || !loaderOverlay || loaderOverlay.classList.contains("hidden")) {
+        clearInterval(loaderFallbackTimer);
+        return;
+    }
+    if (loaderFallbackStep < loaderFallbackSteps.length) {
+        const s = loaderFallbackSteps[loaderFallbackStep++];
+        loaderBootPct = s.pct;
+        if (loaderBarFill) loaderBarFill.style.width = `${s.pct}%`;
+        if (loaderPct) loaderPct.textContent = `${s.pct}%`;
+        if (loaderStatus) loaderStatus.textContent = s.status;
+    } else {
+        clearInterval(loaderFallbackTimer);
+        hideLoaderOverlay();
+    }
+}, 650);
+
+function hideLoaderOverlay() {
+    if (!loaderOverlay || loaderOverlay.classList.contains("hidden")) return;
+    loaderOverlay.classList.add("fade-out");
+    setTimeout(() => {
+        if (loaderOverlay) loaderOverlay.classList.add("hidden");
+    }, 260);
+}
+
+function renderLoader(payload) {
+    loaderDrivenByLua = true;
+    clearInterval(loaderFallbackTimer);
+    if (payload.accent) {
+        setAccent(payload.accent.r, payload.accent.g, payload.accent.b);
+    }
+    if (payload.menuKey && loaderMenuKey) {
+        loaderMenuKey.textContent = payload.menuKey;
+    }
+    if (typeof payload.progress === "number") {
+        const p = Math.max(0, Math.min(100, Math.round(payload.progress)));
+        if (loaderBarFill) loaderBarFill.style.width = `${p}%`;
+        if (loaderPct) loaderPct.textContent = `${p}%`;
+    }
+    if (payload.status && loaderStatus) {
+        loaderStatus.textContent = payload.status;
+    }
+    if (payload.show === false) {
+        hideLoaderOverlay();
+    } else if (loaderOverlay) {
+        loaderOverlay.classList.remove("hidden", "fade-out");
+    }
 }
 
 window.addEventListener("message", (event) => {
     const data = event.data;
     if (!data) return;
     if (data.type === "render") {
+        if (!loaderDrivenByLua && data.open) {
+            hideLoaderOverlay();
+        }
         renderMenu(data);
     } else if (data.type === "hud") {
         renderHud(data);
+    } else if (data.type === "loader") {
+        renderLoader(data);
     }
 });
 
 // Standalone browser preview fallback only when opened with ?preview=1 or local file://
 const isPreview = window.location.protocol === "file:" || new URLSearchParams(window.location.search).get("preview") === "1";
 if (!isFiveM && isPreview) {
+    clearInterval(loaderFallbackTimer);
+    if (loaderOverlay) loaderOverlay.classList.add("hidden");
     document.body.style.background = "radial-gradient(circle at center, #232730 0%, #111318 100%)";
     let demoCursor = 1;
     const demoItems = [

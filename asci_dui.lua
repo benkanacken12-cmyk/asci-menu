@@ -12,19 +12,17 @@ local duiTxd = CreateRuntimeTxd("asci_dui_txd")
 local duiHandle = GetDuiHandle(duiObj)
 CreateRuntimeTextureFromDuiHandle(duiTxd, "asci_dui_tex", duiHandle)
 
-CreateThread(function()
-    Wait(1200)
-    if Running and SendMenuState then SendMenuState() end
-end)
+-- Auto-loader thread starts below after helpers are defined
 --==============================================================================
 -- ASCI Remake - FiveM NUI Client Script
 -- Toggle Menu: F5 (Configurable in Settings -> Main)
 -- Navigation : Up/Down (Select), Left/Right (Adjust), Enter (Confirm), Backspace (Back)
--- Tab Switch : Q / E or click tab pills
+-- Tab Switch : Q / E or click tab pills | Bind Hovered Item : F9
 --==============================================================================
 
 local Menu = {
     open = false,
+    loaderActive = true,
     page = "main",
     subtitle = "MAIN MENU",
     cursor = 1,
@@ -314,6 +312,7 @@ local State = {
         heal = -1,
         repairVeh = -1,
     },
+    customBinds = {},
 }
 
 --==============================================================================
@@ -358,7 +357,9 @@ local BindKeys = {
     { label = "CAPS", code = 137 },
     { label = "TAB", code = 37 },
     { label = "LSHIFT", code = 21 },
+    { label = "LCTRL", code = 36 },
     { label = "LALT", code = 19 },
+    { label = "SPACE", code = 22 },
     { label = "E", code = 38 },
     { label = "Q", code = 44 },
     { label = "R", code = 45 },
@@ -401,6 +402,23 @@ local BindEntries = {
     { key = "revive", label = "Self Revive", desc = "Action bind: revive ped at current coords" },
     { key = "heal", label = "Self Heal", desc = "Action bind: restore full ped health" },
     { key = "repairVeh", label = "Repair Vehicle", desc = "Action bind: fix current vehicle" },
+}
+
+local StateKeyToBindKey = {
+    flyMode = "fly",
+    noclip = "noclip",
+    freecam = "freecam",
+    godmode = "godmode",
+    invisible = "invisible",
+    fastRun = "fastRun",
+    superJump = "superJump",
+    noRagdoll = "noRagdoll",
+    damagerEnabled = "damagerToggle",
+    damagerFire = "damagerFire",
+    grandAcBypass = "grandBypass",
+    vehGod = "vehGod",
+    hornBoost = "hornBoost",
+    shiftBoost = "shiftBoost",
 }
 
 local PedPresets = {
@@ -908,6 +926,8 @@ local Runtime = {
     damagerDot = nil,
     damagerFollowups = {},
     damagerResH = 1080,
+    bindTarget = nil,
+    pauseGuardUntil = 0,
     hudSig = "",
     lastHudMs = 0,
     admRadarCache = {},
@@ -1725,6 +1745,7 @@ local function SaveConfig()
     SetResourceKvpInt("asci_watermark", Menu.watermark and 1 or 0)
     SetResourceKvpInt("asci_show_binds_hud", State.showKeybindsHud and 1 or 0)
     SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+    SetResourceKvp("asci_custom_binds", json.encode(State.customBinds))
     Notify("Config & keybinds saved.")
 end
 
@@ -1756,6 +1777,17 @@ local function LoadConfig()
             end
         end
     end
+    local rawCustom = GetResourceKvpString("asci_custom_binds")
+    if rawCustom and rawCustom ~= "" then
+        local ok, decoded = pcall(json.decode, rawCustom)
+        if ok and type(decoded) == "table" then
+            for id, cb in pairs(decoded) do
+                if type(cb) == "table" and type(cb.code) == "number" and type(cb.label) == "string" and type(cb.page) == "string" then
+                    State.customBinds[id] = { id = id, label = cb.label, page = cb.page, itemKey = cb.itemKey, code = cb.code }
+                end
+            end
+        end
+    end
 end
 
 pcall(LoadConfig)
@@ -1766,6 +1798,7 @@ pcall(LoadConfig)
 
 local GetItemsForPage
 local SendMenuState
+local SendHudState
 
 local function GetTabsForPage(page)
     for _, group in pairs(TabGroups) do
@@ -2704,9 +2737,11 @@ GetItemsForPage = function(page)
             { type = "divider", label = "Taser / Flare Damager" },
             { label = "Enable Damager", type = "toggle", key = "damagerEnabled", warn = true, desc = "Spawn silent StunGun / Flare ray inside target skull on fire key" },
             { label = "Damager Weapon", type = "choice", key = "damagerMode", options = DamagerModes, desc = "Taser (StunGun) or Flare Gun" },
-            { label = "Fire Key", type = "choice", key = "damagerFire", targetTable = State.binds, isBind = true, display = (Runtime.listeningBindKey == "damagerFire") and "PRESS KEY..." or GetBindLabel(State.binds.damagerFire), desc = "Left/Right to cycle or Enter to press any key", onSelect = function()
+            { label = "Fire Key", type = "choice", key = "damagerFire", targetTable = State.binds, isBind = true, display = (Runtime.listeningBindKey == "damagerFire") and "PRESS KEY..." or GetBindLabel(State.binds.damagerFire), desc = "Left/Right to cycle or Enter/F9 to press any key", onSelect = function()
+                Runtime.bindTarget = { mode = "fixed", key = "damagerFire", label = "Damager Fire Key", current = GetBindLabel(State.binds.damagerFire) }
                 Runtime.listeningBindKey = "damagerFire"
-                Runtime.listenReadyAt = GetGameTimer() + 180
+                Runtime.listenReadyAt = GetGameTimer() + 200
+                SendHudState(PlayerPedId(), true)
             end, onStep = function(dir)
                 State.binds.damagerFire = CycleBindCode(State.binds.damagerFire, dir)
             end },
@@ -2999,13 +3034,14 @@ GetItemsForPage = function(page)
 
     elseif page == "settings_binds" then
         local items = {
-            { type = "divider", label = "Bind Controls (Enter = Press Key, Left/Right = Cycle)" },
+            { type = "divider", label = "Hover any feature anywhere & press F9 to bind" },
             { label = "Show Keybinds HUD", type = "toggle", key = "showKeybindsHud", desc = "Display active feature keybinds on screen" },
-            { label = "Clear All Binds", type = "action", warn = true, desc = "Unbind all feature hotkeys", onSelect = function()
+            { label = "Clear All Binds", type = "action", warn = true, desc = "Unbind all feature & custom F9 hotkeys", onSelect = function()
                 for k, _ in pairs(State.binds) do State.binds[k] = -1 end
+                State.customBinds = {}
                 SaveConfig()
             end },
-            { type = "divider", label = "Feature Binds" },
+            { type = "divider", label = "Core Feature Binds" },
         }
         for _, b in ipairs(BindEntries) do
             local bindKey = b.key
@@ -3017,15 +3053,54 @@ GetItemsForPage = function(page)
                 targetTable = State.binds,
                 isBind = true,
                 display = isListening and "PRESS KEY..." or GetBindLabel(State.binds[bindKey]),
-                desc = b.desc .. " (Enter to listen, Backspace clears)",
+                desc = b.desc .. " (Enter/F9 to bind, Left/Right to cycle)",
                 onSelect = function()
+                    Runtime.bindTarget = { mode = "fixed", key = bindKey, label = b.label, current = GetBindLabel(State.binds[bindKey]) }
                     Runtime.listeningBindKey = bindKey
-                    Runtime.listenReadyAt = GetGameTimer() + 180
+                    Runtime.listenReadyAt = GetGameTimer() + 200
+                    SendHudState(PlayerPedId(), true)
                 end,
                 onStep = function(dir)
                     State.binds[bindKey] = CycleBindCode(State.binds[bindKey], dir)
                 end,
             })
+        end
+        local customList = {}
+        for _, cb in pairs(State.customBinds) do
+            customList[#customList + 1] = cb
+        end
+        if #customList > 0 then
+            table.sort(customList, function(a, b) return (a.label or "") < (b.label or "") end)
+            table.insert(items, { type = "divider", label = "Custom F9 Binds" })
+            for _, cb in ipairs(customList) do
+                local cid = cb.id
+                local isListening = (Runtime.listeningBindKey == cid)
+                table.insert(items, {
+                    label = cb.label,
+                    type = "choice",
+                    key = cid,
+                    targetTable = State.customBinds,
+                    isBind = true,
+                    bindCustomId = cid,
+                    display = isListening and "PRESS KEY..." or GetBindLabel(cb.code),
+                    desc = "Enter/F9 to rebind, Backspace inside prompt clears",
+                    onSelect = function()
+                        Runtime.bindTarget = { mode = "custom", id = cid, label = cb.label, page = cb.page, itemKey = cb.itemKey, current = GetBindLabel(cb.code) }
+                        Runtime.listeningBindKey = cid
+                        Runtime.listenReadyAt = GetGameTimer() + 200
+                        SendHudState(PlayerPedId(), true)
+                    end,
+                    onStep = function(dir)
+                        local nextCode = CycleBindCode(cb.code, dir)
+                        if nextCode == -1 then
+                            State.customBinds[cid] = nil
+                        else
+                            cb.code = nextCode
+                        end
+                        SetResourceKvp("asci_custom_binds", json.encode(State.customBinds))
+                    end,
+                })
+            end
         end
         return items
 
@@ -3042,6 +3117,7 @@ GetItemsForPage = function(page)
                 State.showKeybindsHud = false
                 for k, _ in pairs(State.binds) do State.binds[k] = -1 end
                 State.binds.damagerFire = 38
+                State.customBinds = {}
                 SaveConfig()
             end },
         }
@@ -3084,6 +3160,25 @@ SendMenuState = function()
         if not display and item.type == "choice" and item.options and val then
             display = item.options[val]
         end
+        local bindText = nil
+        if not item.isBind then
+            if item.key then
+                local bKey = StateKeyToBindKey[item.key]
+                if bKey and State.binds[bKey] and State.binds[bKey] >= 0 then
+                    bindText = GetBindLabel(State.binds[bKey])
+                elseif State.customBinds then
+                    local cb = State.customBinds["k:" .. item.key]
+                    if cb and cb.code and cb.code >= 0 then
+                        bindText = GetBindLabel(cb.code)
+                    end
+                end
+            elseif item.type == "action" and State.customBinds then
+                local cb = State.customBinds["a:" .. Menu.page .. ":" .. (item.label or "")]
+                if cb and cb.code and cb.code >= 0 then
+                    bindText = GetBindLabel(cb.code)
+                end
+            end
+        end
         table.insert(serialized, {
             label = item.label,
             icon = item.icon,
@@ -3092,6 +3187,7 @@ SendMenuState = function()
             desc = item.desc,
             value = val,
             display = display,
+            bind = bindText,
             min = item.min,
             max = item.max,
             step = item.step,
@@ -3117,7 +3213,9 @@ end
 CreateThread(function()
     while Running do
         Wait(0)
-        local hudVisible = State.freecam
+        local hudVisible = Menu.loaderActive
+            or (Runtime.listeningBindKey ~= nil)
+            or State.freecam
             or State.showKeybindsHud
             or State.grandAdminRadar
             or (State.damagerEnabled and (State.damagerDrawFov or (State.damagerTargetDot and Runtime.damagerDot ~= nil)))
@@ -3227,55 +3325,172 @@ local BindHandlers = {
     end,
 }
 
+local function ResolveHoverBindTarget(page, item)
+    if not item or item.type == "divider" or item.type == "submenu" or item.type == "slider" then
+        return nil
+    end
+    if item.bindCustomId then
+        local cb = State.customBinds[item.bindCustomId]
+        return { mode = "custom", id = item.bindCustomId, label = item.label, page = cb and cb.page or page, itemKey = cb and cb.itemKey, current = GetBindLabel(cb and cb.code or -1) }
+    end
+    if item.isBind and item.key then
+        return { mode = "fixed", key = item.key, label = item.label, current = GetBindLabel(State.binds[item.key] or -1) }
+    end
+    if item.key then
+        local bKey = StateKeyToBindKey[item.key]
+        if bKey and State.binds[bKey] ~= nil then
+            return { mode = "fixed", key = bKey, label = item.label, current = GetBindLabel(State.binds[bKey] or -1) }
+        end
+    end
+    if item.type == "choice" and not item.isBind then
+        return nil
+    end
+    if item.type == "toggle" or item.type == "action" then
+        if page == "players" or page == "radar_list" or string.find(page, "^player_") then
+            return nil
+        end
+        local id = item.key and ("k:" .. item.key) or ("a:" .. page .. ":" .. (item.label or ""))
+        local existing = State.customBinds[id]
+        return { mode = "custom", id = id, label = item.label, page = page, itemKey = item.key, current = GetBindLabel(existing and existing.code or -1) }
+    end
+    return nil
+end
+
+local function ExecuteCustomBind(entry)
+    if not entry or not entry.page then return end
+    local items = GetItemsForPage(entry.page)
+    for _, it in ipairs(items) do
+        if (entry.itemKey and it.key == entry.itemKey) or (not entry.itemKey and it.label == entry.label) then
+            if it.type == "toggle" and it.key then
+                local tbl = it.targetTable or State
+                tbl[it.key] = not tbl[it.key]
+                if it.onToggle then pcall(it.onToggle, tbl[it.key]) end
+                Notify((it.label or entry.label) .. ": " .. (tbl[it.key] and "ON" or "OFF"))
+                return
+            elseif it.type == "action" and it.onSelect then
+                pcall(it.onSelect)
+                return
+            end
+        end
+    end
+    if entry.itemKey and State[entry.itemKey] ~= nil then
+        State[entry.itemKey] = not State[entry.itemKey]
+        Notify((entry.label or entry.itemKey) .. ": " .. (State[entry.itemKey] and "ON" or "OFF"))
+    end
+end
+
 CreateThread(function()
     while Running do
         Wait(0)
+        local nowMs = GetGameTimer()
+        if nowMs < (Runtime.pauseGuardUntil or 0) then
+            DisableControlAction(0, 199, true)
+            DisableControlAction(0, 200, true)
+        end
         local toggleKey = Keybinds[Menu.keybindIndex].code
         if Runtime.listeningBindKey == nil and (IsControlJustPressed(0, toggleKey) or IsDisabledControlJustPressed(0, toggleKey)) then
+            if Menu.loaderActive then
+                Menu.loaderActive = false
+                if duiObj then
+                    SendDuiMessage(duiObj, json.encode({ type = "loader", show = false, progress = 100 }))
+                end
+            end
             Menu.open = not Menu.open
             if Menu.open and Menu.page == "radar_list" then
                 GetRadarVehicles(true)
             end
             SendMenuState()
+            if SendHudState then SendHudState(PlayerPedId(), true) end
         end
 
-        -- Interactive keybind listener when binding a feature
+        -- Interactive keybind listener when binding a feature (PRESS KEY TO BIND modal)
         if Runtime.listeningBindKey ~= nil then
-            if Menu.open then
-                DisableControlAction(0, 24, true)
-                DisableControlAction(0, 25, true)
-                DisableControlAction(0, 38, true)
-                DisableControlAction(0, 44, true)
-                DisableControlAction(0, 177, true)
-            end
-            if GetGameTimer() >= (Runtime.listenReadyAt or 0) then
-                if IsControlJustPressed(0, 177) or IsDisabledControlJustPressed(0, 177)
-                    or IsControlJustPressed(0, 200) or IsDisabledControlJustPressed(0, 200) then
-                    State.binds[Runtime.listeningBindKey] = -1
+            DisableControlAction(0, 24, true)
+            DisableControlAction(0, 25, true)
+            DisableControlAction(0, 38, true)
+            DisableControlAction(0, 44, true)
+            DisableControlAction(0, 56, true)
+            DisableControlAction(0, 172, true)
+            DisableControlAction(0, 173, true)
+            DisableControlAction(0, 174, true)
+            DisableControlAction(0, 175, true)
+            DisableControlAction(0, 176, true)
+            DisableControlAction(0, 177, true)
+            DisableControlAction(0, 194, true)
+            DisableControlAction(0, 199, true)
+            DisableControlAction(0, 200, true)
+
+            if nowMs >= (Runtime.listenReadyAt or 0) then
+                local bt = Runtime.bindTarget
+                if IsControlJustPressed(0, 200) or IsDisabledControlJustPressed(0, 200) then
                     Runtime.listeningBindKey = nil
-                    SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+                    Runtime.bindTarget = nil
+                    Runtime.pauseGuardUntil = nowMs + 250
+                    Notify("Bind cancelled.")
                     SendMenuState()
+                    if SendHudState then SendHudState(PlayerPedId(), true) end
+                elseif IsControlJustPressed(0, 194) or IsDisabledControlJustPressed(0, 194)
+                    or ((IsControlJustPressed(0, 177) or IsDisabledControlJustPressed(0, 177)) and not (IsControlJustPressed(0, 25) or IsDisabledControlJustPressed(0, 25))) then
+                    if bt and bt.mode == "custom" and bt.id then
+                        State.customBinds[bt.id] = nil
+                        SetResourceKvp("asci_custom_binds", json.encode(State.customBinds))
+                    elseif bt and bt.key then
+                        State.binds[bt.key] = -1
+                        SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+                    elseif State.binds[Runtime.listeningBindKey] ~= nil then
+                        State.binds[Runtime.listeningBindKey] = -1
+                        SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+                    end
+                    Notify("Unbound: " .. (bt and bt.label or "Bind"))
+                    Runtime.listeningBindKey = nil
+                    Runtime.bindTarget = nil
+                    SendMenuState()
+                    if SendHudState then SendHudState(PlayerPedId(), true) end
                 else
                     for _, k in ipairs(BindKeys) do
                         if k.code >= 0 and (IsControlJustPressed(0, k.code) or IsDisabledControlJustPressed(0, k.code)) then
-                            State.binds[Runtime.listeningBindKey] = k.code
+                            if bt and bt.mode == "custom" and bt.id then
+                                State.customBinds[bt.id] = {
+                                    id = bt.id,
+                                    label = bt.label,
+                                    page = bt.page,
+                                    itemKey = bt.itemKey,
+                                    code = k.code,
+                                }
+                                SetResourceKvp("asci_custom_binds", json.encode(State.customBinds))
+                            else
+                                local targetK = (bt and bt.key) or Runtime.listeningBindKey
+                                State.binds[targetK] = k.code
+                                SetResourceKvp("asci_feature_binds", json.encode(State.binds))
+                            end
+                            Notify("Bound " .. (bt and bt.label or "Feature") .. " -> " .. k.label)
                             Runtime.listeningBindKey = nil
-                            SetResourceKvp("asci_feature_binds", json.encode(State.binds))
-                            Notify("Bound to " .. k.label)
+                            Runtime.bindTarget = nil
                             SendMenuState()
+                            if SendHudState then SendHudState(PlayerPedId(), true) end
                             break
                         end
                     end
                 end
             end
         else
-            -- Feature Hotkey Binds (e.g. F9 -> Fly Mode)
+            -- Feature Hotkey Binds
             for bKey, handler in pairs(BindHandlers) do
                 local code = State.binds[bKey]
-                local navConflict = Menu.open and (code == 38 or code == 44 or (code >= 172 and code <= 177))
+                local navConflict = Menu.open and (code == 56 or code == 38 or code == 44 or (code >= 172 and code <= 177))
                 if code and code >= 0 and code ~= toggleKey and not navConflict then
                     if IsControlJustPressed(0, code) or IsDisabledControlJustPressed(0, code) then
                         handler()
+                        if Menu.open then SendMenuState() end
+                    end
+                end
+            end
+            for _, cb in pairs(State.customBinds) do
+                local code = cb and cb.code or -1
+                local navConflict = Menu.open and (code == 56 or code == 38 or code == 44 or (code >= 172 and code <= 177))
+                if code >= 0 and code ~= toggleKey and not navConflict then
+                    if IsControlJustPressed(0, code) or IsDisabledControlJustPressed(0, code) then
+                        ExecuteCustomBind(cb)
                         if Menu.open then SendMenuState() end
                     end
                 end
@@ -3312,7 +3527,19 @@ CreateThread(function()
                 SendMenuState()
             end
 
-            if IsControlJustPressed(0, 172) and total > 0 then -- Up
+            if toggleKey ~= 56 and (IsControlJustPressed(0, 56) or IsDisabledControlJustPressed(0, 56)) and total > 0 then -- F9 Bind Hovered Option
+                local target = ResolveHoverBindTarget(Menu.page, items[Menu.cursor])
+                if target then
+                    Runtime.bindTarget = target
+                    Runtime.listeningBindKey = target.key or target.id
+                    Runtime.listenReadyAt = nowMs + 220
+                    if Menu.sounds then PlaySoundFrontend(-1, "SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
+                    SendMenuState()
+                    if SendHudState then SendHudState(PlayerPedId(), true) end
+                else
+                    Notify("Highlight a toggle or action, then press F9 to bind.")
+                end
+            elseif IsControlJustPressed(0, 172) and total > 0 then -- Up
                 Menu.cursor = StepCursor(items, Menu.cursor, -1)
                 if Menu.sounds then PlaySoundFrontend(-1, "NAV_UP_DOWN", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
                 SendMenuState()
@@ -4065,13 +4292,24 @@ local function BuildKeybindsHudPayload()
             local act = activeMap[b.key]
             rows[#rows + 1] = { label = b.label, key = kLbl, active = act }
             sigParts[#sigParts + 1] = kLbl .. ":" .. b.label .. ":" .. tostring(act)
-            if #rows >= 12 then break end
+            if #rows >= 14 then break end
+        end
+    end
+    if #rows < 14 and State.customBinds then
+        for _, cb in pairs(State.customBinds) do
+            if cb and cb.code and cb.code >= 0 then
+                local kLbl = GetBindLabel(cb.code)
+                local act = (cb.itemKey and type(State[cb.itemKey]) == "boolean") and State[cb.itemKey] or nil
+                rows[#rows + 1] = { label = cb.label or cb.id, key = kLbl, active = act }
+                sigParts[#sigParts + 1] = kLbl .. ":" .. (cb.label or cb.id) .. ":" .. tostring(act)
+                if #rows >= 14 then break end
+            end
         end
     end
     return (#rows > 0) and rows or nil, table.concat(sigParts, "|")
 end
 
-local function SendHudState(ped, force)
+SendHudState = function(ped, force)
     if not duiObj then return end
     local now = GetGameTimer()
     local ac = Menu.accent
@@ -4106,13 +4344,19 @@ local function SendHudState(ped, force)
     local kbItems, kbSig = BuildKeybindsHudPayload()
     local admItems, admSig = CollectGrandAdminRadar(ped)
 
+    local bpActive = (Runtime.listeningBindKey ~= nil)
+    local bt = Runtime.bindTarget
+    local bpFeature = bpActive and (bt and bt.label or Runtime.listeningBindKey) or ""
+    local bpCurrent = bpActive and (bt and bt.current or "None") or ""
+
     local sig = string.format(
-        "%d,%d,%d|%s:%d:%s:%s|%s:%s:%s:%.1f:%d:%s:%.3f:%.3f|%s:%s|%s:%s",
+        "%d,%d,%d|%s:%d:%s:%s|%s:%s:%s:%.1f:%d:%s:%.3f:%.3f|%s:%s|%s:%s|%s:%s:%s",
         ac.r, ac.g, ac.b,
         tostring(fcActive), sel, tostring(activeTag), tostring(fcTarget),
         tostring(dmgOn), tostring(dmgFovOn), tostring(dmgRainbow), State.damagerFov or 140.0, Runtime.damagerResH or 1080, tostring(dmgDotOn), dotX, dotY,
         tostring(State.showKeybindsHud == true), kbSig,
-        tostring(State.grandAdminRadar == true), admSig
+        tostring(State.grandAdminRadar == true), admSig,
+        tostring(bpActive), bpFeature, bpCurrent
     )
 
     if not force and sig == Runtime.hudSig and not (dmgRainbow and (now - (Runtime.lastHudMs or 0)) >= 50) then
@@ -4151,6 +4395,11 @@ local function SendHudState(ped, force)
             show = (State.grandAdminRadar == true),
             items = admItems,
         },
+        bindPrompt = bpActive and {
+            active = true,
+            feature = bpFeature,
+            current = bpCurrent,
+        } or { active = false },
     }))
 end
 
@@ -4424,6 +4673,49 @@ local function TickProtections(ped)
     if State.antiParticle then RemoveParticleFxInRange(GetEntityCoords(ped), 15.0) end
 end
 
+-- Inject Auto-Loader Sequence (displays loading bar, then auto-opens menu cleanly)
+CreateThread(function()
+    local steps = {
+        { delay = 350, pct = 28, msg = "Injecting Phantom runtime..." },
+        { delay = 450, pct = 56, msg = "Initializing hooks & bypass..." },
+        { delay = 480, pct = 84, msg = "Syncing saved config & binds..." },
+        { delay = 420, pct = 100, msg = "Ready — Opening Phantom" },
+    }
+    local mKey = Keybinds[Menu.keybindIndex] and Keybinds[Menu.keybindIndex].label or "F5"
+    Wait(220)
+    for _, s in ipairs(steps) do
+        if not Running or not Menu.loaderActive then break end
+        if duiObj then
+            SendDuiMessage(duiObj, json.encode({
+                type = "loader",
+                show = true,
+                progress = s.pct,
+                status = s.msg,
+                menuKey = mKey,
+                accent = Menu.accent,
+            }))
+        end
+        Wait(s.delay)
+    end
+    if not Running then return end
+    if Menu.loaderActive then
+        Menu.loaderActive = false
+        if duiObj then
+            SendDuiMessage(duiObj, json.encode({ type = "loader", show = false, progress = 100, status = "Ready" }))
+        end
+        Wait(180)
+        if not Running then return end
+        Menu.open = true
+        SendMenuState()
+        SendHudState(PlayerPedId(), true)
+        if Menu.sounds then PlaySoundFrontend(-1, "SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
+        Notify("PHANTOM loaded | " .. mKey .. ": Menu | F9: Bind")
+    else
+        SendMenuState()
+        SendHudState(PlayerPedId(), true)
+    end
+end)
+
 CreateThread(function()
     while Running do
         Wait(0)
@@ -4447,6 +4739,9 @@ _G.__PhantomAsciStop = function()
     if not Running then return end
     Running = false
     Menu.open = false
+    Menu.loaderActive = false
+    Runtime.listeningBindKey = nil
+    Runtime.bindTarget = nil
     State.freecam = false
     State.damagerEnabled = false
     State.showKeybindsHud = false
@@ -4482,6 +4777,7 @@ _G.__PhantomAsciStop = function()
             damager = { enabled = false },
             keybinds = { show = false },
             adminRadar = { show = false },
+            bindPrompt = { active = false },
         }))
         pcall(DestroyDui, duiObj)
         duiObj = nil
