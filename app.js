@@ -79,6 +79,13 @@ function renderMenu(payload) {
 
     items.forEach((item, index) => {
         const idx = index + 1;
+        if (item.type === "divider") {
+            const div = document.createElement("div");
+            div.className = "menu-divider";
+            div.textContent = item.label;
+            menuList.appendChild(div);
+            return;
+        }
         const row = document.createElement("div");
         row.className = "menu-item" + (idx === cursor ? " selected" : "");
 

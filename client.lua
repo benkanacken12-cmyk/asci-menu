@@ -116,6 +116,8 @@ local State = {
     glassesIndex = -1,
 
     -- Peds
+    onlyOnYourScreen = false,
+    localOnlyPed = nil,
     keepClothes = false,
     keepClipset = false,
 
@@ -535,13 +537,39 @@ local function SpawnVehicleModel(modelName)
     end
 end
 
+local function ClearLocalOnlyPed()
+    if State.localOnlyPed and DoesEntityExist(State.localOnlyPed) then
+        DeleteEntity(State.localOnlyPed)
+    end
+    State.localOnlyPed = nil
+    if not State.invisible then
+        SetEntityVisible(PlayerPedId(), true, false)
+    end
+end
+
 local function SetPedModelSafe(modelName)
     if not modelName or modelName == "" then return end
     local hash = RequestModelSync(modelName)
     if not hash or not IsModelAPed(hash) then
-        Notify("Invalid ped model: " .. tostring(modelName))
+        Notify("Not streamed on this server: " .. tostring(modelName))
         return
     end
+    if State.onlyOnYourScreen then
+        ClearLocalOnlyPed()
+        local me = PlayerPedId()
+        local c = GetEntityCoords(me)
+        local clone = CreatePed(4, hash, c.x, c.y, c.z, GetEntityHeading(me), false, false)
+        SetEntityCollision(clone, false, false)
+        SetEntityInvincible(clone, true)
+        SetBlockingOfNonTemporaryEvents(clone, true)
+        AttachEntityToEntity(clone, me, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false, false, false, false, 2, true)
+        SetEntityVisible(me, false, false)
+        State.localOnlyPed = clone
+        SetModelAsNoLongerNeeded(hash)
+        Notify("Local-only ped: " .. modelName)
+        return
+    end
+    ClearLocalOnlyPed()
     SetPlayerModel(PlayerId(), hash)
     if not State.keepClothes then
         SetPedDefaultComponentVariation(PlayerPedId())
@@ -687,6 +715,7 @@ GetItemsForPage = function(page)
     -- SELF
     elseif page == "self_health" then
         return {
+            { type = "divider", label = "Recovery" },
             { label = "Revive Mode", type = "choice", key = "reviveMode", options = ReviveModes, desc = "Select revive method" },
             { label = "Revive", type = "action", desc = "Revive your ped at current position", onSelect = function()
                 local ped = PlayerPedId()
@@ -717,6 +746,7 @@ GetItemsForPage = function(page)
                 ResetPedVisibleDamage(ped)
                 ClearPedWetness(ped)
             end },
+            { type = "divider", label = "Protection & Modifiers" },
             { label = "God Mode", type = "toggle", key = "godmode", desc = "Full invincibility" },
             { label = "Semi-God Mode", type = "toggle", key = "semiGodmode", desc = "Auto-regenerate health when damaged" },
             { label = "Auto Heal", type = "toggle", key = "autoHeal", desc = "Continuously keep health full" },
@@ -732,6 +762,7 @@ GetItemsForPage = function(page)
 
     elseif page == "self_movement" then
         return {
+            { type = "divider", label = "Flight & Camera" },
             { label = "NoClip", type = "toggle", key = "noclip", desc = "Fly freely through walls (WASD + Space/Ctrl)" },
             { label = "NoClip Speed", type = "slider", key = "noclipSpeed", min = 0.2, max = 10.0, step = 0.2, desc = "Adjust NoClip speed" },
             { label = "Freecam", type = "toggle", key = "freecam", desc = "Detach camera and fly freely around the map" },
@@ -747,6 +778,7 @@ GetItemsForPage = function(page)
             end },
             { label = "Fly Mode", type = "toggle", key = "flyMode", desc = "Free flight velocity mode" },
             { label = "Fly Speed", type = "slider", key = "flySpeed", min = 0.5, max = 10.0, step = 0.5, desc = "Adjust Fly Mode speed" },
+            { type = "divider", label = "On Foot" },
             { label = "Fast Run", type = "toggle", key = "fastRun", desc = "Increase sprint speed", onToggle = function(v)
                 SetRunSprintMultiplierForPlayer(PlayerId(), v and State.runMultiplier or 1.0)
             end },
@@ -787,13 +819,23 @@ GetItemsForPage = function(page)
 
     elseif page == "self_peds" then
         local items = {
+            { type = "divider", label = "Setup" },
+            { label = "Only On Your Screen", type = "toggle", key = "onlyOnYourScreen", desc = "Spawn local-only ped (invisible to other players)", onToggle = function(v)
+                if not v then ClearLocalOnlyPed() end
+            end },
             { label = "Keep Old Clothes", type = "toggle", key = "keepClothes", desc = "Preserve clothing when switching compatible peds" },
-            { label = "Custom Ped Model", type = "action", desc = "Enter any GTA V ped model name", onSelect = function()
+            { type = "divider", label = "Change" },
+            { label = "Custom Ped Model", type = "action", desc = "Enter any GTA V or server-streamed ped model", onSelect = function()
                 local m = KeyboardInput("Enter Ped Model", "s_m_m_movalien_01", 40)
                 if m and m ~= "" then SetPedModelSafe(m) end
             end },
+            { label = "Reset Local Ped", type = "action", desc = "Remove local-only ped overlay", onSelect = ClearLocalOnlyPed },
+            { type = "divider", label = "Addon / Custom Peds" },
         }
-        for _, p in ipairs(PedPresets) do
+        for idx, p in ipairs(PedPresets) do
+            if p.model == "mp_m_freemode_01" then
+                table.insert(items, { type = "divider", label = "GTA V Peds" })
+            end
             table.insert(items, { label = "Become " .. p.label, type = "action", desc = "Transform into " .. p.model, onSelect = function() SetPedModelSafe(p.model) end })
         end
         return items
@@ -1015,6 +1057,7 @@ GetItemsForPage = function(page)
     -- VEHICLE
     elseif page == "veh_spawner" then
         local items = {
+            { type = "divider", label = "Spawn Settings" },
             { label = "Vehicle Model (Input)", type = "action", desc = "Spawn vehicle by model name", onSelect = function()
                 local m = KeyboardInput("Enter Vehicle Model", "adder", 32)
                 if m and m ~= "" then SpawnVehicleModel(m) end
@@ -1023,6 +1066,7 @@ GetItemsForPage = function(page)
             { label = "Spawn Maxed", type = "toggle", key = "spawnMaxed", desc = "Apply max performance upgrades on spawn" },
             { label = "Spawn Locked", type = "toggle", key = "spawnLocked", desc = "Lock vehicle doors on spawn" },
             { label = "Despawn Old Vehicle", type = "toggle", key = "despawnOld", desc = "Delete previously spawned vehicle" },
+            { type = "divider", label = "Categories" },
         }
         for _, cat in ipairs(VehicleCategoryOrder) do
             table.insert(items, {
@@ -1049,6 +1093,7 @@ GetItemsForPage = function(page)
 
     elseif page == "veh_yours" then
         return {
+            { type = "divider", label = "Quick Actions" },
             { label = "Repair Vehicle", type = "action", desc = "Fix engine & body damage", onSelect = function()
                 local v = GetVehiclePedIsIn(PlayerPedId(), false)
                 if DoesEntityExist(v) then SetVehicleFixed(v); SetVehicleDeformationFixed(v); SetVehicleDirtLevel(v, 0.0) end
@@ -1065,6 +1110,7 @@ GetItemsForPage = function(page)
                 local v = GetVehiclePedIsIn(PlayerPedId(), false)
                 if DoesEntityExist(v) then SetEntityAsMissionEntity(v, true, true); DeleteVehicle(v) end
             end },
+            { type = "divider", label = "Modifiers" },
             { label = "Vehicle God Mode", type = "toggle", key = "vehGod", desc = "Prevent vehicle damage" },
             { label = "Auto Repair Loop", type = "toggle", key = "vehAutoRepair", desc = "Automatically repair vehicle" },
             { label = "Horn Boost", type = "toggle", key = "hornBoost", desc = "Boost forward while holding Horn (E)" },
@@ -1127,6 +1173,7 @@ GetItemsForPage = function(page)
     -- WEAPON
     elseif page == "weapon_general" then
         local items = {
+            { type = "divider", label = "Loadout" },
             { label = "Give All Weapons", type = "action", desc = "Equip all GTA V weapons", onSelect = function()
                 for _, cat in ipairs(WeaponCategoryOrder) do
                     for _, w in ipairs(WeaponCategories[cat]) do GiveWeaponToPed(PlayerPedId(), GetHashKey(w.hash), 9999, false, false) end
@@ -1411,6 +1458,19 @@ end)
 -- Input Thread (Keyboard Navigation)
 --==============================================================================
 
+local function StepCursor(items, startIdx, dir)
+    local total = #items
+    if total == 0 then return 1 end
+    local idx = startIdx
+    for _ = 1, total do
+        idx = ((idx - 1 + dir) % total) + 1
+        if items[idx] and items[idx].type ~= "divider" then
+            return idx
+        end
+    end
+    return 1
+end
+
 CreateThread(function()
     while true do
         Wait(0)
@@ -1423,13 +1483,17 @@ CreateThread(function()
         if Menu.open then
             local items = GetItemsForPage(Menu.page)
             local total = #items
+            if total > 0 and items[Menu.cursor] and items[Menu.cursor].type == "divider" then
+                Menu.cursor = StepCursor(items, Menu.cursor, 1)
+                SendMenuState()
+            end
 
             if IsControlJustPressed(0, 172) and total > 0 then -- Up
-                Menu.cursor = (Menu.cursor > 1) and (Menu.cursor - 1) or total
+                Menu.cursor = StepCursor(items, Menu.cursor, -1)
                 if Menu.sounds then PlaySoundFrontend(-1, "NAV_UP_DOWN", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
                 SendMenuState()
             elseif IsControlJustPressed(0, 173) and total > 0 then -- Down
-                Menu.cursor = (Menu.cursor < total) and (Menu.cursor + 1) or 1
+                Menu.cursor = StepCursor(items, Menu.cursor, 1)
                 if Menu.sounds then PlaySoundFrontend(-1, "NAV_UP_DOWN", "HUD_FRONTEND_DEFAULT_SOUNDSET", true) end
                 SendMenuState()
             elseif IsControlJustPressed(0, 177) then -- Backspace
