@@ -64,7 +64,7 @@ body {
     position: fixed;
     left: 2.2vw;
     top: 6vh;
-    width: 316px;
+    width: 298px;
     display: flex;
     flex-direction: column;
     gap: 5px;
@@ -81,7 +81,7 @@ body {
 /* Header Banner */
 .asci-banner {
     position: relative;
-    height: 64px;
+    height: 58px;
     background: linear-gradient(135deg, #0b0b0e 0%, #171510 55%, #0c0c10 100%);
     display: flex;
     align-items: center;
@@ -91,8 +91,8 @@ body {
 
 .banner-glow {
     position: absolute;
-    width: 200px;
-    height: 100px;
+    width: 180px;
+    height: 90px;
     background: radial-gradient(circle, var(--accent-glow) 0%, transparent 70%);
     opacity: 0.55;
     pointer-events: none;
@@ -103,13 +103,13 @@ body {
     z-index: 2;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
 }
 
 .duck-logo,
 .phantom-logo {
-    width: 36px;
-    height: 36px;
+    width: 32px;
+    height: 32px;
     filter: drop-shadow(0 0 10px var(--accent-glow));
 }
 
@@ -120,18 +120,18 @@ body {
 }
 
 .brand-title {
-    font-size: 23px;
+    font-size: 21px;
     font-weight: 900;
-    letter-spacing: 2.5px;
+    letter-spacing: 2.2px;
     color: var(--accent);
     text-shadow: 0 0 14px var(--accent-glow);
 }
 
 .brand-sub {
     margin-top: 2px;
-    font-size: 8.5px;
+    font-size: 8px;
     font-weight: 700;
-    letter-spacing: 2px;
+    letter-spacing: 1.8px;
     color: rgba(255, 255, 255, 0.65);
 }
 
@@ -178,12 +178,10 @@ body {
 
 /* Menu Items List */
 .menu-list {
-    max-height: 248px; /* 8 items x 30px + vertical padding -> sleek scrollable viewport */
+    max-height: 158px; /* 5 visible items x 30px + vertical padding -> compact scrollable list */
     overflow-y: auto;
     overflow-x: hidden;
     padding: 4px 0;
-    scrollbar-width: thin;
-    scrollbar-color: var(--accent) rgba(255, 255, 255, 0.03);
 }
 
 .menu-list::-webkit-scrollbar {
