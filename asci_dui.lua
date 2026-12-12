@@ -1,11 +1,14 @@
 --==============================================================================
 -- PHANTOM Menu - Standalone FiveM DUI Script (Loads UI from GitHub Pages)
 --==============================================================================
+local InstanceTag = tostring(GetGameTimer()) .. "_" .. tostring(math.random(100000, 999999))
 if _G.__PhantomAsciStop then
     pcall(_G.__PhantomAsciStop)
 end
+pcall(TriggerEvent, "__phantom_asci:unload", InstanceTag)
 
 local Running = true
+local ShutdownPhantom
 local DUI_SEQ = (rawget(_G, "__PhantomDuiSeq") or 0) + 1
 _G.__PhantomDuiSeq = DUI_SEQ
 local DUI_TAG = tostring(GetGameTimer()) .. "_" .. tostring(DUI_SEQ)
@@ -933,6 +936,7 @@ local Runtime = {
     damagerResH = 1080,
     bindTarget = nil,
     pauseGuardUntil = 0,
+    unloadEvt = nil,
     hudSig = "",
     lastHudMs = 0,
     admRadarCache = {},
@@ -1844,63 +1848,98 @@ local function LaunchTargetWithCar(tPed)
     if not tPed or tPed == 0 or not DoesEntityExist(tPed) or Runtime.fcBusy then return end
     Runtime.fcBusy = true
     CreateThread(function()
-        local me = PlayerPedId()
-        local myVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
-        local tc0 = GetEntityCoords(tPed)
-        local list = FindNearbyVehiclesSorted(tc0, State.freecamRange or 150.0, 1, myVeh)
-        if #list == 0 then list = FindNearbyVehiclesSorted(GetEntityCoords(me), State.freecamRange or 150.0, 1, myVeh) end
-        local v = list[1]
-        if v and DoesEntityExist(v) then
-            local vOrig = GetEntityCoords(v)
-            ClaimVehicleFast(v, State.freecamStealthVeh, true)
-            local depth = math.max(State.freecamRange or 100.0, 100.0)
-            local spd = 150.0
-            RequestCollisionAtCoord(tc0.x, tc0.y, tc0.z)
-            PrepVehiclePhysics(v)
-            pcall(SetEntityCollision, v, false, true)
-            SetEntityCoordsNoOffset(v, tc0.x, tc0.y, tc0.z - depth, false, false, false)
-            SetEntityVelocity(v, 0.0, 0.0, spd)
-            Wait(40)
-            local dl = GetGameTimer() + 1100
-            while DoesEntityExist(v) and DoesEntityExist(tPed) and GetGameTimer() < dl do
+        pcall(function()
+            local me = PlayerPedId()
+            local origPos = GetEntityCoords(me)
+            local origVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+            local tVeh = IsPedInAnyVehicle(tPed, false) and GetVehiclePedIsIn(tPed, false) or 0
+            local tc0 = GetEntityCoords(tPed)
+            local searchRange = math.max(State.freecamRange or 150.0, 220.0)
+            local candidates = FindNearbyVehiclesSorted(tc0, searchRange, 8, origVeh)
+            if #candidates == 0 then
+                candidates = FindNearbyVehiclesSorted(origPos, searchRange, 8, origVeh)
+            end
+            local v = nil
+            for _, cand in ipairs(candidates) do
+                if cand ~= tVeh and DoesEntityExist(cand) and IsVehicleSeatFree(cand, -1) then
+                    v = cand
+                    break
+                end
+            end
+            if not v or not DoesEntityExist(v) then
+                Notify("No free vehicle found nearby.")
+                return
+            end
+
+            -- Briefly claim driver seat right before launch for reliable OneSync ownership
+            FreezeEntityPosition(me, false)
+            SetPedIntoVehicle(me, v, -1)
+            Wait(55)
+            pcall(SetEntityAsMissionEntity, v, true, true)
+            if type(VehToNet) == "function" then
+                local ok, n = pcall(VehToNet, v)
+                if ok and n and n ~= 0 then
+                    pcall(SetNetworkIdExistsOnAllMachines, n, true)
+                    pcall(SetNetworkIdCanMigrate, n, true)
+                end
+            end
+            NetworkRequestControlOfEntity(v)
+            local dl = GetGameTimer() + 80
+            while not NetworkHasControlOfEntity(v) and GetGameTimer() < dl do
                 NetworkRequestControlOfEntity(v)
-                local dt = Clamp(GetFrameTime(), 0.004, 0.06)
-                local tc, tv = GetEntityCoords(tPed), GetEntityVelocity(tPed)
-                local vc = GetEntityCoords(v)
-                if vc.z >= tc.z - 5.0 then break end
-                SetEntityCoordsNoOffset(v, tc.x + tv.x * 0.14, tc.y + tv.y * 0.14, vc.z + (spd * dt), false, false, false)
-                pcall(SetEntityCollision, v, false, true)
-                ActivatePhysics(v)
-                SetEntityVelocity(v, 0.0, 0.0, spd)
                 Wait(0)
             end
-            if DoesEntityExist(v) and DoesEntityExist(tPed) then
-                PrepVehiclePhysics(v)
-                for _ = 1, 5 do
-                    if not DoesEntityExist(v) or not DoesEntityExist(tPed) then break end
-                    NetworkRequestControlOfEntity(v)
-                    local tc, tv = GetEntityCoords(tPed), GetEntityVelocity(tPed)
-                    SetEntityCoordsNoOffset(v, tc.x + tv.x * 0.14, tc.y + tv.y * 0.14, tc.z - 0.9, false, false, false)
-                    pcall(SetEntityCollision, v, true, true)
-                    ActivatePhysics(v)
-                    SetEntityVelocity(v, 0.0, 0.0, spd)
-                    ApplyForceToEntity(v, 1, 0.0, 0.0, spd, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
-                    Wait(20)
+            ClearPedTasksImmediately(me)
+            if origVeh ~= 0 and origVeh ~= v and DoesEntityExist(origVeh) then
+                SetPedIntoVehicle(me, origVeh, -1)
+            else
+                SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z, false, false, false)
+                SetEntityVelocity(me, 0.0, 0.0, 0.0)
+                if State.freecam or State.noclip then FreezeEntityPosition(me, true) end
+            end
+            SyncGrandPositionAc()
+
+            if not DoesEntityExist(v) or not DoesEntityExist(tPed) then return end
+            local _, maxDim = GetModelDimensions(GetEntityModel(v))
+            local roofH = (maxDim and maxDim.z and maxDim.z > 0.2) and maxDim.z or 0.78
+            local footDrop = 0.95
+            if tVeh ~= 0 and DoesEntityExist(tVeh) then
+                local tMin = GetModelDimensions(GetEntityModel(tVeh))
+                footDrop = math.abs((tMin and tMin.z) or 0.75) + 0.15
+            end
+
+            local tPos = GetEntityCoords(tPed)
+            local tHead = GetEntityHeading(tPed)
+            if State.freecamStealthVeh then pcall(SetEntityAlpha, v, 0, false) end
+            PrepVehiclePhysics(v)
+            pcall(SetEntityCollision, v, true, true)
+            pcall(SetEntityRotation, v, 0.0, 0.0, tHead, 2, true)
+            SetEntityCoordsNoOffset(v, tPos.x, tPos.y, (tPos.z - footDrop) - roofH, true, true, true)
+            Wait(35)
+
+            for f = 1, 12 do
+                if not Running or not DoesEntityExist(v) then break end
+                NetworkRequestControlOfEntity(v)
+                if DoesEntityExist(tPed) and f <= 5 then
+                    local curT = GetEntityCoords(tPed)
+                    local curV = GetEntityCoords(v)
+                    SetEntityCoordsNoOffset(v, curT.x, curT.y, curV.z, true, true, true)
                 end
+                pcall(SetEntityRotation, v, 0.0, 0.0, tHead, 2, true)
+                SetEntityVelocity(v, 0.0, 0.0, 82.0)
+                pcall(ApplyForceToEntity, v, 1, 0.0, 0.0, 45.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
+                Wait(0)
             end
             if DoesEntityExist(v) then
-                pcall(SetEntityCollision, v, true, true)
-                if State.freecamStealthVeh then pcall(ResetEntityAlpha, v) end
-                Wait(160)
-                if DoesEntityExist(v) then
-                    NetworkRequestControlOfEntity(v)
-                    SetEntityVelocity(v, 0.0, 0.0, 0.0)
-                    SetEntityCoordsNoOffset(v, vOrig.x, vOrig.y, vOrig.z, false, false, false)
+                pcall(SetEntityAngularVelocity, v, math.random() * 4.0 - 2.0, math.random() * 4.0 - 2.0, math.random() * 6.0 - 3.0)
+                if State.freecamStealthVeh then
+                    CreateThread(function()
+                        Wait(900)
+                        if DoesEntityExist(v) then pcall(ResetEntityAlpha, v) end
+                    end)
                 end
             end
-        else
-            Notify("No free vehicle found.")
-        end
+        end)
         Runtime.fcBusy = false
     end)
 end
@@ -3035,6 +3074,9 @@ GetItemsForPage = function(page)
             { label = "Menu Y Position", type = "slider", key = "posY", targetTable = Menu, min = 0.02, max = 0.55, step = 0.02, desc = "Move menu vertically" },
             { type = "divider", label = "Tools" },
             { label = "FiveM Utilities", type = "submenu", target = "fivem", subtitle = "FIVEM", desc = "Server Info, Running Resources, Anti-AFK & Streamer Mode" },
+            { label = "Unload Phantom", type = "action", warn = true, desc = "Cleanly unload script, stop loops & destroy overlay", onSelect = function()
+                if ShutdownPhantom then CreateThread(ShutdownPhantom) end
+            end },
         }
 
     elseif page == "settings_binds" then
@@ -4745,14 +4787,27 @@ CreateThread(function()
     end
 end)
 
-_G.__PhantomAsciStop = function()
+ShutdownPhantom = function()
     if not Running then return end
     Running = false
     Menu.open = false
+    Menu.watermark = false
     Menu.loaderActive = false
     Runtime.listeningBindKey = nil
     Runtime.bindTarget = nil
+    if Runtime.unloadEvt then
+        pcall(RemoveEventHandler, Runtime.unloadEvt)
+        Runtime.unloadEvt = nil
+    end
     State.freecam = false
+    State.godmode = false
+    State.noclip = false
+    State.flyMode = false
+    State.invisible = false
+    State.fastRun = false
+    State.superJump = false
+    State.noRagdoll = false
+    State.vehGod = false
     State.damagerEnabled = false
     State.showKeybindsHud = false
     State.grandAdminRadar = false
@@ -4773,14 +4828,20 @@ _G.__PhantomAsciStop = function()
         FreezeEntityPosition(ped, false)
         SetEntityCollision(ped, true, true)
         SetEntityInvincible(ped, false)
+        SetEntityProofs(ped, false, false, false, false, false, false, false, false)
+        SetPedCanRagdoll(ped, true)
         SetEntityVisible(ped, true, false)
     end
     SetPlayerInvincible(PlayerId(), false)
     SetRunSprintMultiplierForPlayer(PlayerId(), 1.0)
+    pcall(ClearTimecycleModifier)
+    pcall(ClearExtraTimecycleModifier)
     if State.grandAcBypass then
         pcall(ApplyGrandBypass, false)
     end
     if duiObj then
+        pcall(SendDuiMessage, duiObj, json.encode({ type = "loader", show = false, progress = 100 }))
+        pcall(SendDuiMessage, duiObj, json.encode({ type = "render", open = false, watermark = false }))
         pcall(SendDuiMessage, duiObj, json.encode({
             type = "hud",
             freecam = { active = false },
@@ -4792,5 +4853,14 @@ _G.__PhantomAsciStop = function()
         pcall(DestroyDui, duiObj)
         duiObj = nil
     end
-    _G.__PhantomAsciStop = nil
+    if _G.__PhantomAsciStop == ShutdownPhantom then
+        _G.__PhantomAsciStop = nil
+    end
 end
+
+_G.__PhantomAsciStop = ShutdownPhantom
+Runtime.unloadEvt = AddEventHandler("__phantom_asci:unload", function(newTag)
+    if newTag ~= InstanceTag and ShutdownPhantom then
+        pcall(ShutdownPhantom)
+    end
+end)
