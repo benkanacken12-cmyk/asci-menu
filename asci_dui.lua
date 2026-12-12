@@ -346,7 +346,7 @@ local FreecamModes = {
     "Teleport Here",
     "Freeze Car (Hover)",
     "Delete Car",
-    "Taser Head (0 Dmg)",
+    "Taser Eject (1 Shot)",
 }
 local DamagerModes = { "Taser (StunGun)", "Flare Gun" }
 local DamagerBones = { "Head", "Neck", "Chest", "Pelvis" }
@@ -1268,6 +1268,10 @@ local function FireDamagerAtPed(targetPed, fallbackBone, ownerPed, dmgOverride, 
     end
 
     local head = GetPedBoneCoords(targetPed, 31086, 0.0, 0.0, 0.0)
+    if (not head or (head.x == 0.0 and head.y == 0.0 and head.z == 0.0)) and type(GetPedBoneIndex) == "function" and type(GetWorldPositionOfEntityBone) == "function" then
+        local bIdx = GetPedBoneIndex(targetPed, 31086)
+        if bIdx and bIdx >= 0 then head = GetWorldPositionOfEntityBone(targetPed, bIdx) end
+    end
     if not head or (head.x == 0.0 and head.y == 0.0 and head.z == 0.0) then
         head = fallbackBone or (GetEntityCoords(targetPed) + vector3(0.0, 0.0, 0.62))
     end
@@ -1276,14 +1280,10 @@ local function FireDamagerAtPed(targetPed, fallbackBone, ownerPed, dmgOverride, 
     local ignoreVeh = (targetVeh > 0) and targetVeh or localVeh
     local rawDmg = (dmgOverride ~= nil) and dmgOverride or State.damagerDamage
     if rawDmg == nil then rawDmg = 1000 end
-    local dmg = Clamp(math.floor(rawDmg), 0, 5000)
+    local dmg = Clamp(math.floor(rawDmg), 1, 5000)
 
-    ShootDamagerRay(head + vector3(0.0, 0.0, 0.06), head - vector3(0.0, 0.0, 0.06), dmg, wepHash, ownerPed, ignoreVeh)
-    if dmg == 0 then
-        -- Tight cross-ray inside skull catches moving or reclined drivers at zero damage
-        ShootDamagerRay(head + vector3(0.055, 0.0, 0.0), head - vector3(0.055, 0.0, 0.0), 0, wepHash, ownerPed, ignoreVeh)
-    end
-    if flare and dmg > 0 and State.damagerFlareBurn then
+    ShootDamagerRay(head + vector3(0.0, 0.0, 0.055), head - vector3(0.0, 0.0, 0.055), dmg, wepHash, ownerPed, ignoreVeh)
+    if flare and State.damagerFlareBurn then
         pcall(StartEntityFire, targetPed)
     end
 
@@ -2142,7 +2142,7 @@ local function EjectOccupantsWithTaser(veh)
     local stunHash = 0x3656C8C1
     if type(HasWeaponAssetLoaded) == "function" and type(RequestWeaponAsset) == "function" and not HasWeaponAssetLoaded(stunHash) then
         RequestWeaponAsset(stunHash, 31, 0)
-        local dl = GetGameTimer() + 220
+        local dl = GetGameTimer() + 250
         while Running and not HasWeaponAssetLoaded(stunHash) and GetGameTimer() < dl do Wait(0) end
     end
 
@@ -2150,17 +2150,27 @@ local function EjectOccupantsWithTaser(veh)
     if type(SetVehicleDoorsLockedForAllPlayers) == "function" then pcall(SetVehicleDoorsLockedForAllPlayers, veh, false) end
     if type(SetVehicleDoorsLockedForPlayer) == "function" then pcall(SetVehicleDoorsLockedForPlayer, veh, myId, false) end
 
+    -- Spawn strictly 1 Damager-style WEAPON_STUNGUN ray (damage=1) per occupant skull to stun them out
     for _, occ in ipairs(occs) do
-        for _ = 1, 7 do
-            if not Running or not DoesEntityExist(veh) or not DoesEntityExist(occ) then break end
-            if not IsPedInVehicle(occ, veh, false) then break end
-            -- Spawn 0-damage WEAPON_STUNGUN ray inside skull ignoring vehicle shell
-            FireDamagerAtPed(occ, nil, me, 0, true)
+        if Running and DoesEntityExist(veh) and DoesEntityExist(occ) and IsPedInVehicle(occ, veh, false) then
+            FireDamagerAtPed(occ, nil, me, 1, true)
             if NetworkHasControlOfEntity(occ) and type(TaskLeaveVehicle) == "function" then
                 pcall(TaskLeaveVehicle, occ, veh, 4160)
             end
-            Wait(55)
         end
+    end
+
+    local waitDl = GetGameTimer() + 360
+    while Running and DoesEntityExist(veh) and GetGameTimer() < waitDl do
+        local stillIn = false
+        for _, occ in ipairs(occs) do
+            if DoesEntityExist(occ) and IsPedInVehicle(occ, veh, false) then
+                stillIn = true
+                break
+            end
+        end
+        if not stillIn then break end
+        Wait(20)
     end
     return true
 end
@@ -2633,21 +2643,21 @@ GetItemsForPage = function(page)
                     end
                 end
             end },
-            { label = "Taze All Players", type = "action", warn = true, desc = "Spawn 0-damage StunGun head hits on all active players", onSelect = function()
+            { label = "Taze All Players", type = "action", warn = true, desc = "Spawn single Damager StunGun shot (1 dmg) on all active players", onSelect = function()
                 CreateThread(function()
                     local me = PlayerPedId()
                     for _, pid in ipairs(GetActivePlayersList()) do
                         if pid ~= PlayerId() then
                             local tp = GetPlayerPed(pid)
                             if tp and tp ~= 0 and DoesEntityExist(tp) then
-                                FireDamagerAtPed(tp, nil, me, 0, true)
+                                FireDamagerAtPed(tp, nil, me, 1, true)
                             end
                         end
                     end
-                    Notify("0-dmg StunGun head hits spawned on all players.")
+                    Notify("1-shot StunGun head hit spawned on all players.")
                 end)
             end },
-            { label = "Kick All From Vehicles", type = "action", warn = true, desc = "Spawn 0-damage Taser head hits to eject seated players", onSelect = function()
+            { label = "Kick All From Vehicles", type = "action", warn = true, desc = "Spawn 1 StunGun shot per seated player to taze them out", onSelect = function()
                 CreateThread(function()
                     local seen = {}
                     for _, pid in ipairs(GetActivePlayersList()) do
@@ -2662,7 +2672,7 @@ GetItemsForPage = function(page)
                             end
                         end
                     end
-                    Notify("0-dmg Taser eject fired on occupied vehicles.")
+                    Notify("1-shot Taser eject fired on occupied vehicles.")
                 end)
             end },
         }
@@ -2761,11 +2771,11 @@ GetItemsForPage = function(page)
             { label = "Burn Player", type = "action", warn = true, desc = "Spawn molotov fire on target", onSelect = function()
                 if DoesEntityExist(tPed) then local c = GetEntityCoords(tPed); AddExplosion(c.x, c.y, c.z, 12, 10.0, true, false, 0.0) end
             end },
-            { label = "Taze Player (Non-Lethal)", type = "action", warn = true, desc = "Spawn 0-damage StunGun hit in player's head", onSelect = function()
+            { label = "Taze Player (Non-Lethal)", type = "action", warn = true, desc = "Spawn single Damager StunGun shot (1 dmg) in player's head", onSelect = function()
                 if DoesEntityExist(tPed) then
                     CreateThread(function()
-                        FireDamagerAtPed(tPed, nil, PlayerPedId(), 0, true)
-                        Notify("0-dmg StunGun head hit spawned.")
+                        FireDamagerAtPed(tPed, nil, PlayerPedId(), 1, true)
+                        Notify("1-shot StunGun head hit spawned.")
                     end)
                 end
             end },
@@ -2806,12 +2816,12 @@ GetItemsForPage = function(page)
         local pid = State.selectedPlayer
         local tPed = (pid and NetworkIsPlayerActive(pid)) and GetPlayerPed(pid) or 0
         return {
-            { label = "Kick From Vehicle", type = "action", warn = true, desc = "Spawn 0-damage Taser hit in head to eject occupant", onSelect = function()
+            { label = "Kick From Vehicle", type = "action", warn = true, desc = "Spawn 1 StunGun shot (1 dmg) in head to taze occupant out", onSelect = function()
                 if DoesEntityExist(tPed) and IsPedInAnyVehicle(tPed, false) then
                     local tv = GetVehiclePedIsIn(tPed, false)
                     CreateThread(function()
                         EjectOccupantsWithTaser(tv)
-                        Notify("0-dmg Taser eject fired.")
+                        Notify("1-shot Taser eject fired.")
                     end)
                 else
                     Notify("Player is not in a vehicle.")
@@ -3047,11 +3057,11 @@ GetItemsForPage = function(page)
                 State.binds.damagerFire = CycleBindCode(State.binds.damagerFire, dir)
             end },
             { label = "Target Bone", type = "choice", key = "damagerBone", options = DamagerBones, desc = "Fallback bone if skull lookup fails" },
-            { label = "Damage (0 = Taze, 1000 = Kill)", type = "slider", key = "damagerDamage", min = 0, max = 5000, step = 50, desc = "Bullet damage per spawned hit (0 = zero-dmg taze, 1000 = lethal)" },
-            { label = "Custom Damage Input", type = "action", desc = "Type exact damage value (e.g. 0 or 1000)", onSelect = function()
-                local raw = KeyboardInput("Damager Damage (0-5000)", tostring(State.damagerDamage), 6)
+            { label = "Damage (1 = Taze, 1000 = Kill)", type = "slider", key = "damagerDamage", min = 1, max = 5000, step = 50, desc = "Bullet damage per spawned hit (1 = plain taze, 1000 = lethal)" },
+            { label = "Custom Damage Input", type = "action", desc = "Type exact damage value (e.g. 1 or 1000)", onSelect = function()
+                local raw = KeyboardInput("Damager Damage (1-5000)", tostring(State.damagerDamage), 6)
                 local n = tonumber(raw)
-                if n then State.damagerDamage = Clamp(math.floor(n), 0, 5000) end
+                if n then State.damagerDamage = Clamp(math.floor(n), 1, 5000) end
             end },
             { label = "Max Distance", type = "slider", key = "damagerMaxDist", min = 10.0, max = 500.0, step = 10.0, desc = "Maximum target range in meters" },
             { label = "Shot Cooldown (ms)", type = "slider", key = "damagerDelayMs", min = 50, max = 2500, step = 50, desc = "Minimum delay between fired hits" },
@@ -4147,7 +4157,7 @@ local function ExecuteFreecamMode(modeIdx, camPos, camRot, fwd, ped)
             targetVeh = GetVehiclePedIsIn(Runtime.fcAimTarget.ped, false)
         end
         SyncedDeleteVehicle(targetVeh)
-    elseif modeIdx == 17 then -- Taser Head (0 Dmg)
+    elseif modeIdx == 17 then -- Taser Eject (1 Shot)
         if Runtime.fcAimTarget and DoesEntityExist(Runtime.fcAimTarget.ped) then
             local tp = Runtime.fcAimTarget.ped
             local tName = Runtime.fcAimTarget.name
@@ -4155,15 +4165,15 @@ local function ExecuteFreecamMode(modeIdx, camPos, camRot, fwd, ped)
                 if IsPedInAnyVehicle(tp, false) then
                     EjectOccupantsWithTaser(GetVehiclePedIsIn(tp, false))
                 else
-                    FireDamagerAtPed(tp, nil, ped, 0, true)
+                    FireDamagerAtPed(tp, nil, ped, 1, true)
                 end
-                Notify("0-dmg Taser head hit on " .. tName)
+                Notify("1-shot Taser hit on " .. tName)
             end)
         elseif Runtime.fcAimVeh and DoesEntityExist(Runtime.fcAimVeh) then
             local tv = Runtime.fcAimVeh
             CreateThread(function()
                 EjectOccupantsWithTaser(tv)
-                Notify("0-dmg Taser eject fired on vehicle.")
+                Notify("1-shot Taser eject fired on vehicle.")
             end)
         else
             Notify("Aim at a player or occupied vehicle first.")
