@@ -7,6 +7,9 @@
     <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+    <!-- External Client-Side Character Overlay (Only On Your Screen) -->
+    <div id="ext-ped-overlay" class="ext-ped-overlay hidden"></div>
+
     <!-- Optional Watermark -->
     <div id="watermark" class="watermark hidden">
         <span class="wm-brand">PHANTOM</span>
@@ -21,16 +24,16 @@
             <div class="asci-banner">
                 <div class="banner-glow"></div>
                 <div class="banner-content">
-                    <svg class="duck-logo" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path d="M18 42C12 42 8 36 10 29C11.5 23.5 17 20 22 20C23 14 28 9 35 9C42 9 47 14 47 21C47 23 46.5 24.8 45.7 26.3L56 28.5C57.5 28.8 57.5 31 56 31.6L46.5 34.5C45.5 41 40 46 32 46H22C20 46 19 44 18 42Z" fill="url(#goldGrad)" stroke="#111" stroke-width="2"/>
-                        <circle cx="38" cy="18" r="2.6" fill="#111"/>
-                        <circle cx="38.8" cy="17.2" r="0.9" fill="#FFF"/>
-                        <path d="M21 31C25 29 31 30 34 34" stroke="#111" stroke-width="2.2" stroke-linecap="round"/>
+                    <svg class="phantom-logo" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M32 6C19 6 11 15 11 28V52L18 46L25 53L32 46L39 53L46 46L53 52V28C53 15 45 6 32 6Z" fill="url(#phantomGrad)" stroke="#111115" stroke-width="2.2" stroke-linejoin="round"/>
+                        <path d="M20 26L27 29L21 32Z" fill="#111115"/>
+                        <path d="M44 26L37 29L43 32Z" fill="#111115"/>
+                        <path d="M26 38H38" stroke="#111115" stroke-width="2.2" stroke-linecap="round"/>
                         <defs>
-                            <linearGradient id="goldGrad" x1="10" y1="9" x2="56" y2="46" gradientUnits="userSpaceOnUse">
-                                <stop stop-color="#FFE169"/>
+                            <linearGradient id="phantomGrad" x1="11" y1="6" x2="53" y2="53" gradientUnits="userSpaceOnUse">
+                                <stop stop-color="#FFE680"/>
                                 <stop offset="0.55" stop-color="#F5B92D"/>
-                                <stop offset="1" stop-color="#C98A09"/>
+                                <stop offset="1" stop-color="#B87A05"/>
                             </linearGradient>
                         </defs>
                     </svg>

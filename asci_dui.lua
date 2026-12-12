@@ -36,9 +36,12 @@ local Menu = {
 local Keybinds = {
     { label = "F5", code = 166 },
     { label = "F6", code = 167 },
+    { label = "F7", code = 168 },
     { label = "F9", code = 56 },
     { label = "F10", code = 57 },
+    { label = "F11", code = 344 },
     { label = "INSERT", code = 121 },
+    { label = "DELETE", code = 178 },
 }
 
 local ThemePresets = {
@@ -1349,7 +1352,8 @@ GetItemsForPage = function(page)
     -- SETTINGS
     elseif page == "settings_main" then
         return {
-            { label = "Toggle Keybind", type = "choice", key = "keybindIndex", targetTable = Menu, options = { "F5", "F6", "F9", "F10", "INSERT" }, desc = "Change menu open/close key" },
+            { type = "divider", label = "Controls & Appearance" },
+            { label = "Toggle Keybind", type = "choice", key = "keybindIndex", targetTable = Menu, options = { "F5", "F6", "F7", "F9", "F10", "F11", "INSERT", "DELETE" }, desc = "Change menu open/close key" },
             { label = "Theme Accent", type = "choice", key = "accentIndex", targetTable = Menu, options = { "ASCI Gold", "Crimson Red", "Cyber Blue", "Neon Purple", "Emerald Green", "Pure White" }, desc = "Change menu accent color", onChange = function(idx)
                 local t = ThemePresets[idx]
                 if t then Menu.accent = { r = t.r, g = t.g, b = t.b } end
