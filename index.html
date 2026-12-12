@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ASCI Menu</title>
+    <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+    <!-- Optional Watermark -->
+    <div id="watermark" class="watermark hidden">
+        <span class="wm-brand">ASCI</span>
+        <span class="wm-sep">|</span>
+        <span id="wm-info">FiveM</span>
+    </div>
+
+    <!-- Main ASCI Menu Container -->
+    <div id="asci-wrapper" class="asci-wrapper hidden">
+        <div id="asci-menu" class="asci-menu">
+            <!-- Header Banner (1:1 ASCI Dark + Gold Duck Emblem) -->
+            <div class="asci-banner">
+                <div class="banner-glow"></div>
+                <div class="banner-content">
+                    <svg class="duck-logo" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M18 42C12 42 8 36 10 29C11.5 23.5 17 20 22 20C23 14 28 9 35 9C42 9 47 14 47 21C47 23 46.5 24.8 45.7 26.3L56 28.5C57.5 28.8 57.5 31 56 31.6L46.5 34.5C45.5 41 40 46 32 46H22C20 46 19 44 18 42Z" fill="url(#goldGrad)" stroke="#111" stroke-width="2"/>
+                        <circle cx="38" cy="18" r="2.6" fill="#111"/>
+                        <circle cx="38.8" cy="17.2" r="0.9" fill="#FFF"/>
+                        <path d="M21 31C25 29 31 30 34 34" stroke="#111" stroke-width="2.2" stroke-linecap="round"/>
+                        <defs>
+                            <linearGradient id="goldGrad" x1="10" y1="9" x2="56" y2="46" gradientUnits="userSpaceOnUse">
+                                <stop stop-color="#FFE169"/>
+                                <stop offset="0.55" stop-color="#F5B92D"/>
+                                <stop offset="1" stop-color="#C98A09"/>
+                            </linearGradient>
+                        </defs>
+                    </svg>
+                    <div class="brand-text">
+                        <span class="brand-title">ASCI</span>
+                        <span class="brand-sub">REMAKE EDITION</span>
+                    </div>
+                </div>
+                <div class="banner-line"></div>
+            </div>
+
+            <!-- Submenu / Breadcrumb Pill Bar -->
+            <div id="tab-bar" class="tab-bar"></div>
+
+            <!-- Menu Items List -->
+            <div id="menu-list" class="menu-list"></div>
+
+            <!-- Footer -->
+            <div class="asci-footer">
+                <span class="footer-left">cheating.love</span>
+                <span id="footer-counter" class="footer-right">1 / 9</span>
+            </div>
+        </div>
+
+        <!-- Bottom Description Box -->
+        <div id="desc-box" class="desc-box">
+            <span class="desc-dot"></span>
+            <span id="desc-text">Select a category</span>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
