@@ -175,7 +175,6 @@ if (!isFiveM) {
         { label: "Weapon", icon: "🔫", type: "submenu", desc: "Weapon General, Visuals & Play Game Guns" },
         { label: "Visuals", icon: "👁️", type: "submenu", desc: "ESP, Vision, World Weather/Time & Camera" },
         { label: "Protections", icon: "🛡️", type: "submenu", desc: "Anti-Ragdoll, Anti-Taze, Anti-Freeze & Entity Protections" },
-        { label: "FiveM", icon: "⚡", type: "submenu", desc: "Server Info, Resource Inspector, Cleanup & Streamer Mode" },
         { label: "Search", icon: "🔍", type: "submenu", desc: "Search across all menu features" },
         { label: "Settings", icon: "⚙️", type: "submenu", desc: "Keybinds, Configs, Themes & Teleports" },
     ];

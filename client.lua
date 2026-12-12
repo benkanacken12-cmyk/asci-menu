@@ -92,6 +92,8 @@ local State = {
     -- Self Movement
     noclip = false,
     noclipSpeed = 1.5,
+    freecam = false,
+    freecamSpeed = 1.5,
     flyMode = false,
     flySpeed = 2.0,
     fastRun = false,
@@ -101,6 +103,8 @@ local State = {
     superSlide = false,
     infStamina = false,
     noRagdoll = false,
+    healthVal = 200,
+    armorVal = 100,
 
     -- Wardrobe
     hairIndex = 0,
@@ -132,6 +136,9 @@ local State = {
     hornBoostPower = 45.0,
     driftMode = false,
     flyVehicle = false,
+    engineBoost = false,
+    instantBrake = false,
+    autoFlip = false,
     seatbelt = false,
     rainbowPaint = false,
     invisibleVeh = false,
@@ -155,6 +162,7 @@ local State = {
     explosionGun = false,
     gravityGun = false,
     vehicleGun = false,
+    pedGun = false,
 
     -- Visuals
     espBoxes = false,
@@ -633,7 +641,7 @@ local function BuildSearchCatalog()
     local pages = {
         "self_health", "self_movement", "self_wardrobe", "self_peds", "self_emotes", "self_walkstyles",
         "veh_yours", "veh_tuning", "weapon_general", "weapon_visuals", "weapon_play",
-        "visuals_esp", "visuals_customize", "visuals_world", "protections", "fivem", "settings_teleports"
+        "visuals_esp", "visuals_customize", "visuals_world", "protections", "settings_teleports"
     }
     for _, pid in ipairs(pages) do
         for _, item in ipairs(GetItemsForPage(pid)) do
@@ -654,7 +662,6 @@ GetItemsForPage = function(page)
             { label = "Weapon", icon = "🔫", type = "submenu", target = "weapon_general", subtitle = "WEAPON", desc = "Weapon General, Visuals & Play Game Guns" },
             { label = "Visuals", icon = "👁️", type = "submenu", target = "visuals_esp", subtitle = "VISUALS", desc = "ESP, Customize Vision & World Weather/Time" },
             { label = "Protections", icon = "🛡️", type = "submenu", target = "protections", subtitle = "PROTECTIONS", desc = "Anti-Ragdoll, Anti-Taze, Anti-Freeze & Entity Protections" },
-            { label = "FiveM", icon = "⚡", type = "submenu", target = "fivem", subtitle = "FIVEM", desc = "Server Info, Resource Inspector, Area Cleanup & Streamer Mode" },
             { label = "Search", icon = "🔍", type = "submenu", target = "search", subtitle = "SEARCH", desc = "Search across all menu features" },
             { label = "Settings", icon = "⚙️", type = "submenu", target = "settings_main", subtitle = "SETTINGS", desc = "Keybinds, Configs, Themes & Teleports" },
         }
@@ -680,6 +687,12 @@ GetItemsForPage = function(page)
             { label = "Set Maximum Health", type = "slider", key = "maxHealthVal", min = 100, max = 500, step = 25, desc = "Adjust max ped health", onChange = function(v)
                 SetPedMaxHealth(PlayerPedId(), math.floor(v))
             end },
+            { label = "Health", type = "slider", key = "healthVal", min = 0, max = 500, step = 10, desc = "Set current ped health", onChange = function(v)
+                SetEntityHealth(PlayerPedId(), math.floor(v))
+            end },
+            { label = "Armor", type = "slider", key = "armorVal", min = 0, max = 100, step = 5, desc = "Set current ped armor", onChange = function(v)
+                SetPedArmour(PlayerPedId(), math.floor(v))
+            end },
             { label = "Clear Injuries", type = "action", desc = "Remove blood and visible damage", onSelect = function()
                 local ped = PlayerPedId()
                 ClearPedBloodDamage(ped)
@@ -703,6 +716,17 @@ GetItemsForPage = function(page)
         return {
             { label = "NoClip", type = "toggle", key = "noclip", desc = "Fly freely through walls (WASD + Space/Ctrl)" },
             { label = "NoClip Speed", type = "slider", key = "noclipSpeed", min = 0.2, max = 10.0, step = 0.2, desc = "Adjust NoClip speed" },
+            { label = "Freecam", type = "toggle", key = "freecam", desc = "Detach camera and fly freely around the map" },
+            { label = "Freecam Speed", type = "slider", key = "freecamSpeed", min = 0.2, max = 10.0, step = 0.2, desc = "Adjust Freecam movement speed" },
+            { label = "Teleport Ped to Freecam", type = "action", desc = "Teleport your ped to current Freecam position", onSelect = function()
+                if State.freecam then
+                    local camC = GetCamCoord(GetRenderingCam())
+                    TeleportToCoords(camC.x, camC.y, camC.z)
+                    Notify("Teleported to Freecam.")
+                else
+                    Notify("Enable Freecam first.")
+                end
+            end },
             { label = "Fly Mode", type = "toggle", key = "flyMode", desc = "Free flight velocity mode" },
             { label = "Fly Speed", type = "slider", key = "flySpeed", min = 0.5, max = 10.0, step = 0.5, desc = "Adjust Fly Mode speed" },
             { label = "Fast Run", type = "toggle", key = "fastRun", desc = "Increase sprint speed", onToggle = function(v)
@@ -853,6 +877,17 @@ GetItemsForPage = function(page)
                 local c = GetEntityCoords(tPed)
                 TeleportToCoords(c.x, c.y, c.z + 1.0)
             end },
+            { label = "Teleport In Vehicle", type = "action", desc = "Warp into player's vehicle seat", onSelect = function()
+                if IsPedInAnyVehicle(tPed, false) then
+                    SetPedIntoVehicle(PlayerPedId(), GetVehiclePedIsIn(tPed, false), -2)
+                else
+                    Notify("Player is not in a vehicle.")
+                end
+            end },
+            { label = "Steal Outfit", type = "action", desc = "Copy player's ped clothing/components", onSelect = function()
+                ClonePedToTarget(tPed, PlayerPedId())
+                Notify("Outfit copied.")
+            end },
             { label = "Clone Player Ped", type = "action", desc = "Spawn a ped clone of player", onSelect = function() ClonePed(tPed, true, false, true) end },
         }
 
@@ -882,6 +917,23 @@ GetItemsForPage = function(page)
                         local c = GetEntityCoords(tPed)
                         local obj = CreateObject(h, c.x, c.y, c.z - 1.0, true, true, false)
                         FreezeEntityPosition(obj, true)
+                        SetModelAsNoLongerNeeded(h)
+                    end
+                end
+            end },
+            { label = "Force Hands Up", type = "action", warn = true, desc = "Force target ped hands up animation", onSelect = function()
+                if DoesEntityExist(tPed) and RequestAnimDictSync("missminuteman_1ig_2") then
+                    TaskPlayAnim(tPed, "missminuteman_1ig_2", "handsup_enter", 8.0, 8.0, -1, 50, 0, false, false, false)
+                end
+            end },
+            { label = "Spawn Angry Ped", type = "action", warn = true, desc = "Spawn hostile armed ped at target", onSelect = function()
+                if DoesEntityExist(tPed) then
+                    local h = RequestModelSync("s_m_y_blackops_01")
+                    if h then
+                        local c = GetEntityCoords(tPed)
+                        local p = CreatePed(4, h, c.x + 2.0, c.y + 2.0, c.z, 0.0, true, false)
+                        GiveWeaponToPed(p, GetHashKey("WEAPON_ASSAULTRIFLE"), 999, false, true)
+                        TaskCombatPed(p, tPed, 0, 16)
                         SetModelAsNoLongerNeeded(h)
                     end
                 end
@@ -980,6 +1032,13 @@ GetItemsForPage = function(page)
                 if DoesEntityExist(v) then SetVehicleReduceGrip(v, val) end
             end },
             { label = "Fly Vehicle", type = "toggle", key = "flyVehicle", desc = "Fly with your vehicle" },
+            { label = "Boost Engine", type = "toggle", key = "engineBoost", desc = "Increase engine power & torque" },
+            { label = "Instant Brake", type = "toggle", key = "instantBrake", desc = "Stop vehicle immediately when pressing S/Space" },
+            { label = "Auto Flip", type = "toggle", key = "autoFlip", desc = "Automatically flip vehicle upright if upside down" },
+            { label = "No Gravity", type = "toggle", key = "noGravityVeh", desc = "Disable vehicle gravity", onToggle = function(val)
+                local v = GetVehiclePedIsIn(PlayerPedId(), false)
+                if DoesEntityExist(v) then SetVehicleGravity(v, not val) end
+            end },
             { label = "Seatbelt", type = "toggle", key = "seatbelt", desc = "Prevent flying through windshield", onToggle = function(val)
                 SetPedCanBeKnockedOffVehicle(PlayerPedId(), val and 1 or 0)
             end },
@@ -1074,6 +1133,8 @@ GetItemsForPage = function(page)
             { label = "Teleport Gun", type = "toggle", key = "teleportGun", desc = "Teleport to where you shoot" },
             { label = "Explosion Gun", type = "toggle", key = "explosionGun", warn = true, desc = "Spawn explosion at bullet impact" },
             { label = "Gravity / Launch Gun", type = "toggle", key = "gravityGun", warn = true, desc = "Launch shot entities into the sky" },
+            { label = "Vehicle Gun", type = "toggle", key = "vehicleGun", warn = true, desc = "Shoot Adder vehicles forward" },
+            { label = "Ped Gun", type = "toggle", key = "pedGun", warn = true, desc = "Spawn random ped at bullet impact" },
         }
 
     -- VISUALS
@@ -1392,6 +1453,7 @@ end)
 
 CreateThread(function()
     local customCam = nil
+    local freeCam = nil
     while true do
         Wait(0)
         local ped = PlayerPedId()
@@ -1441,12 +1503,45 @@ CreateThread(function()
             elseif IsControlPressed(0, 22) then SetEntityVelocity(ped, 0.0, 0.0, speed * 0.6) end
         end
 
+        -- FREECAM
+        if State.freecam then
+            if not freeCam then
+                local c = GetGameplayCamCoord()
+                freeCam = CreateCam("DEFAULT_SCRIPTED_CAMERA", true)
+                SetCamCoord(freeCam, c.x, c.y, c.z)
+                SetCamRot(freeCam, GetGameplayCamRot(2), 2)
+                RenderScriptCams(true, false, 0, true, false)
+            end
+            local camC = GetCamCoord(freeCam)
+            local camRot = GetGameplayCamRot(2)
+            local dir = RotationToDirection(camRot)
+            local speed = State.freecamSpeed * (IsControlPressed(0, 21) and 2.5 or 1.0)
+            local nx, ny, nz = camC.x, camC.y, camC.z
+            if IsControlPressed(0, 32) then nx, ny, nz = nx + dir.x * speed, ny + dir.y * speed, nz + dir.z * speed end
+            if IsControlPressed(0, 33) then nx, ny, nz = nx - dir.x * speed, ny - dir.y * speed, nz - dir.z * speed end
+            if IsControlPressed(0, 22) then nz = nz + speed * 0.6 end
+            if IsControlPressed(0, 36) then nz = nz - speed * 0.6 end
+            SetCamCoord(freeCam, nx, ny, nz)
+            SetCamRot(freeCam, camRot.x, camRot.y, camRot.z, 2)
+            SetFocusPosAndVel(nx, ny, nz, 0.0, 0.0, 0.0)
+            FreezeEntityPosition(ped, true)
+        elseif freeCam then
+            RenderScriptCams(false, false, 0, true, false)
+            DestroyCam(freeCam, false)
+            freeCam = nil
+            ClearFocus()
+            if not State.noclip then FreezeEntityPosition(ped, false) end
+        end
+
         -- VEHICLE
         if IsPedInAnyVehicle(ped, false) then
             local veh = GetVehiclePedIsIn(ped, false)
             if State.vehGod then SetEntityInvincible(veh, true); SetVehicleCanBeVisiblyDamaged(veh, false) end
             if State.vehAutoRepair and IsVehicleDamaged(veh) then SetVehicleFixed(veh); SetVehicleDirtLevel(veh, 0.0) end
             if State.hornBoost and IsControlPressed(0, 86) then SetVehicleForwardSpeed(veh, State.hornBoostPower) end
+            if State.engineBoost then SetVehicleEnginePowerMultiplier(veh, 35.0); SetVehicleEngineTorqueMultiplier(veh, 2.5) end
+            if State.instantBrake and (IsControlPressed(0, 72) or IsControlPressed(0, 76)) then SetVehicleForwardSpeed(veh, 0.0) end
+            if State.autoFlip and IsEntityUpsidedown(veh) then SetVehicleOnGroundProperly(veh) end
             if State.flyVehicle and IsControlPressed(0, 32) then
                 local dir = RotationToDirection(GetGameplayCamRot(2))
                 SetEntityVelocity(veh, dir.x * 35.0, dir.y * 35.0, dir.z * 35.0 + 0.5)
@@ -1486,6 +1581,23 @@ CreateThread(function()
                 if State.gravityGun then
                     local hit, _, ent = RaycastFromCamera(250.0)
                     if hit and DoesEntityExist(ent) and ent ~= ped then ApplyForceToEntity(ent, 1, 0.0, 0.0, 45.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true) end
+                end
+                if State.vehicleGun then
+                    local h = RequestModelSync("adder")
+                    if h then
+                        local dir = RotationToDirection(GetGameplayCamRot(2))
+                        local c = GetOffsetFromEntityInWorldCoords(ped, 0.0, 3.0, 0.5)
+                        local v = CreateVehicle(h, c.x, c.y, c.z, GetEntityHeading(ped), true, false)
+                        SetEntityVelocity(v, dir.x * 80.0, dir.y * 80.0, dir.z * 80.0)
+                        SetModelAsNoLongerNeeded(h)
+                    end
+                end
+                if State.pedGun then
+                    local hit, c = RaycastFromCamera(250.0)
+                    if hit then
+                        local h = RequestModelSync("s_m_y_clown_01")
+                        if h then CreatePed(4, h, c.x, c.y, c.z, 0.0, true, false); SetModelAsNoLongerNeeded(h) end
+                    end
                 end
             end
         end
