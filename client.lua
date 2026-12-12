@@ -80,6 +80,7 @@ local TabGroups = {
     },
     settings = {
         { id = "settings_main", label = "Main" },
+        { id = "settings_binds", label = "Binds" },
         { id = "settings_configs", label = "Configs" },
         { id = "settings_teleports", label = "Teleports" },
     },
@@ -102,6 +103,7 @@ local State = {
     freecam = false,
     freecamSpeed = 1.5,
     freecamMagneto = false,
+    freecamMode = 1, -- 1: Teleport, 2: Magneto, 3: Car Shoot
     flyMode = false,
     flySpeed = 2.0,
     fastRun = false,
@@ -226,6 +228,12 @@ local State = {
     -- Search & Internal
     searchQuery = "",
     rainbowHue = 0.0,
+
+    -- Feature Keybinds (1=None, 2=F9, 3=F6, 4=F7, 5=X, 6=G)
+    bindNoclip = 1,
+    bindFreecam = 1,
+    bindFly = 1,
+    bindGodmode = 1,
 }
 
 --==============================================================================
@@ -233,6 +241,9 @@ local State = {
 --==============================================================================
 
 local ReviveModes = { "Native", "Hospital", "Instant" }
+local FreecamModes = { "Teleport", "Magneto", "Car Shoot" }
+local FeatureBindLabels = { "None", "F9", "F6", "F7", "X", "G" }
+local FeatureBindCodes = { 0, 56, 167, 168, 73, 47 }
 
 local PedPresets = {
     -- Addon / Character Peds (work on servers with streamed addon peds)
@@ -786,6 +797,7 @@ GetItemsForPage = function(page)
             { label = "NoClip", type = "toggle", key = "noclip", desc = "Fly freely through walls (WASD + Space/Ctrl)" },
             { label = "NoClip Speed", type = "slider", key = "noclipSpeed", min = 0.2, max = 10.0, step = 0.2, desc = "Adjust NoClip speed" },
             { label = "Freecam", type = "toggle", key = "freecam", desc = "Detach camera and fly freely around the map" },
+            { label = "Freecam Mode (Scroll)", type = "choice", key = "freecamMode", options = FreecamModes, desc = "Scroll in Freecam or choose action mode (E to use)" },
             { label = "Freecam Speed", type = "slider", key = "freecamSpeed", min = 0.2, max = 10.0, step = 0.2, desc = "Adjust Freecam movement speed" },
             { label = "Freecam Magneto", type = "toggle", key = "freecamMagneto", desc = "Hold E in Freecam to pull nearby vehicles to camera aim" },
             { label = "Teleport Ped to Freecam", type = "action", desc = "Teleport your ped to current Freecam position", onSelect = function()
@@ -1440,6 +1452,15 @@ GetItemsForPage = function(page)
             { label = "Menu Y Position", type = "slider", key = "posY", targetTable = Menu, min = 0.02, max = 0.55, step = 0.02, desc = "Move menu vertically" },
         }
 
+    elseif page == "settings_binds" then
+        return {
+            { type = "divider", label = "Feature Keybinds (e.g. F9)" },
+            { label = "NoClip Bind", type = "choice", key = "bindNoclip", options = FeatureBindLabels, desc = "Bind key to toggle NoClip" },
+            { label = "Freecam Bind", type = "choice", key = "bindFreecam", options = FeatureBindLabels, desc = "Bind key to toggle Freecam" },
+            { label = "Fly Mode Bind", type = "choice", key = "bindFly", options = FeatureBindLabels, desc = "Bind key to toggle Fly Mode" },
+            { label = "God Mode Bind", type = "choice", key = "bindGodmode", options = FeatureBindLabels, desc = "Bind key to toggle God Mode" },
+        }
+
     elseif page == "settings_configs" then
         return {
             { label = "Save Config (KVP)", type = "action", desc = "Save theme, keybind & position locally", onSelect = SaveConfig },
@@ -1571,6 +1592,28 @@ CreateThread(function()
         if IsControlJustPressed(0, toggleKey) then
             Menu.open = not Menu.open
             SendMenuState()
+        end
+
+        -- Feature Hotkey Binds (e.g. F9)
+        if State.bindNoclip > 1 and IsControlJustPressed(0, FeatureBindCodes[State.bindNoclip]) then
+            State.noclip = not State.noclip
+            Notify("NoClip: " .. (State.noclip and "ON" or "OFF"))
+            if Menu.open then SendMenuState() end
+        end
+        if State.bindFreecam > 1 and IsControlJustPressed(0, FeatureBindCodes[State.bindFreecam]) then
+            State.freecam = not State.freecam
+            Notify("Freecam: " .. (State.freecam and "ON" or "OFF"))
+            if Menu.open then SendMenuState() end
+        end
+        if State.bindFly > 1 and IsControlJustPressed(0, FeatureBindCodes[State.bindFly]) then
+            State.flyMode = not State.flyMode
+            Notify("Fly Mode: " .. (State.flyMode and "ON" or "OFF"))
+            if Menu.open then SendMenuState() end
+        end
+        if State.bindGodmode > 1 and IsControlJustPressed(0, FeatureBindCodes[State.bindGodmode]) then
+            State.godmode = not State.godmode
+            Notify("God Mode: " .. (State.godmode and "ON" or "OFF"))
+            if Menu.open then SendMenuState() end
         end
 
         if Menu.open then
@@ -1725,7 +1768,7 @@ CreateThread(function()
             SetFocusPosAndVel(nx, ny, nz, 0.0, 0.0, 0.0)
             FreezeEntityPosition(ped, true)
 
-            if State.freecamMagneto and IsControlPressed(0, 38) then -- E
+            if (State.freecamMagneto or State.freecamMode == 2) and IsControlPressed(0, 38) then -- E
                 local targetPos = vector3(nx + dir.x * 22.0, ny + dir.y * 22.0, nz + dir.z * 22.0)
                 local handle, v = FindFirstVehicle()
                 local ok = true
@@ -1740,6 +1783,29 @@ CreateThread(function()
                     ok, v = FindNextVehicle(handle)
                 until not ok
                 EndFindVehicle(handle)
+            end
+
+            -- Scroll Wheel Mode Switch in Freecam (1: Teleport, 2: Magneto, 3: Car Shoot)
+            if not Menu.open then
+                if IsControlJustPressed(0, 14) then
+                    State.freecamMode = (State.freecamMode % #FreecamModes) + 1
+                    Notify("Freecam Mode: " .. FreecamModes[State.freecamMode])
+                elseif IsControlJustPressed(0, 15) then
+                    State.freecamMode = ((State.freecamMode - 2) % #FreecamModes) + 1
+                    Notify("Freecam Mode: " .. FreecamModes[State.freecamMode])
+                end
+                if IsControlJustPressed(0, 38) or IsControlJustPressed(0, 24) then
+                    if State.freecamMode == 1 then -- Teleport
+                        TeleportToCoords(nx + dir.x * 5.0, ny + dir.y * 5.0, nz + dir.z * 5.0)
+                    elseif State.freecamMode == 3 then -- Car Shoot
+                        local h = RequestModelSync("adder")
+                        if h then
+                            local v = CreateVehicle(h, nx + dir.x * 4.0, ny + dir.y * 4.0, nz + dir.z * 4.0, camRot.z, true, false)
+                            SetEntityVelocity(v, dir.x * 75.0, dir.y * 75.0, dir.z * 75.0)
+                            SetModelAsNoLongerNeeded(h)
+                        end
+                    end
+                end
             end
         elseif freeCam then
             RenderScriptCams(false, false, 0, true, false)
