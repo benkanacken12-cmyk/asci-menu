@@ -1915,80 +1915,105 @@ local function RunSyncedVehicleStrike(tPed, camFwd, isLaunch)
                 footDrop = math.abs((tMin and tMin.z) or 0.75) + 0.15
             end
 
-            local rawDir = camFwd
-            if not rawDir then
-                local toT = tc0 - origPos
-                rawDir = (#toT > 1.0) and toT or RotationToDirection(GetGameplayCamRot(2))
-            end
-            local hd = vector3(rawDir.x, rawDir.y, 0.0)
-            local hl = #hd
-            hd = (hl > 0.01) and (hd / hl) or vector3(0.0, 1.0, 0.0)
-
-            -- Spawn in clean open air 100m away so server/target stream the approaching car before collision
-            local startPos = vector3(tc0.x - hd.x * 100.0, tc0.y - hd.y * 100.0, tc0.z + 6.0)
-            RequestCollisionAtCoord(startPos.x, startPos.y, startPos.z)
-            if State.freecamStealthVeh then pcall(SetEntityAlpha, v, 0, false) end
-            PrepVehiclePhysics(v)
-            pcall(SetEntityCollision, v, false, true)
-            SetEntityCoordsNoOffset(v, startPos.x, startPos.y, startPos.z, false, false, false)
-            SetEntityHeading(v, math.deg(math.atan(-hd.x, hd.y)))
-            SetEntityVelocity(v, hd.x * 95.0, hd.y * 95.0, 0.0)
-            Wait(120)
-
-            local cruiseSpd = 98.0
-            local breakDist = isLaunch and 6.5 or 12.0
-            local flightDl = GetGameTimer() + 1850
-            while Running and DoesEntityExist(v) and DoesEntityExist(tPed) and GetGameTimer() < flightDl do
-                NetworkRequestControlOfEntity(v)
-                local dt = Clamp(GetFrameTime(), 0.004, 0.06)
-                local curT, curVel = GetEntityCoords(tPed), GetEntityVelocity(tPed)
-                local vc = GetEntityCoords(v)
-                local horizD = #(vector2(curT.x - vc.x, curT.y - vc.y))
-                local zOff = isLaunch and ((horizD <= 18.0) and -(footDrop + roofH) or -0.3) or -0.35
-                local aimPt = vector3(curT.x + curVel.x * 0.14, curT.y + curVel.y * 0.14, curT.z + zOff)
-                local dir = aimPt - vc
-                local curD = #dir
-                if curD <= breakDist then break end
-                local u = dir / curD
-                local nxt = vc + u * math.min(curD, cruiseSpd * dt)
-                pcall(SetEntityCollision, v, false, true)
-                SetEntityCoordsNoOffset(v, nxt.x, nxt.y, nxt.z, false, false, false)
-                SetEntityHeading(v, math.deg(math.atan(-u.x, u.y)))
-                ActivatePhysics(v)
-                SetEntityVelocity(v, u.x * cruiseSpd, u.y * cruiseSpd, u.z * cruiseSpd)
-                Wait(0)
-            end
-
-            if Running and DoesEntityExist(v) and DoesEntityExist(tPed) then
+            if isLaunch then
+                -- Player Launch ("von unten"): start safely below target (above GTA map void), surge up through feet
+                local tHead = GetEntityHeading(tPed)
+                local startZ = math.max(tc0.z - 28.0, -45.0)
+                if State.freecamStealthVeh then pcall(SetEntityAlpha, v, 0, false) end
                 PrepVehiclePhysics(v)
-                pcall(SetEntityCollision, v, true, true)
-                if isLaunch then
-                    local tHead = GetEntityHeading(tPed)
-                    for s = 1, 2 do
-                        if not Running or not DoesEntityExist(v) or not DoesEntityExist(tPed) then break end
-                        NetworkRequestControlOfEntity(v)
-                        local curT = GetEntityCoords(tPed)
-                        pcall(SetEntityRotation, v, 0.0, 0.0, tHead, 2, true)
-                        SetEntityCoordsNoOffset(v, curT.x, curT.y, (curT.z - footDrop) - roofH, true, true, true)
-                        SetEntityVelocity(v, hd.x * 6.0, hd.y * 6.0, 35.0)
-                        Wait(0)
-                    end
+                pcall(SetEntityCollision, v, false, true)
+                pcall(SetEntityRotation, v, 0.0, 0.0, tHead, 2, true)
+                SetEntityCoordsNoOffset(v, tc0.x, tc0.y, startZ, false, false, false)
+                SetEntityVelocity(v, 0.0, 0.0, 90.0)
+                Wait(110)
+
+                local upSpd = 98.0
+                local flightDl = GetGameTimer() + 1400
+                while Running and DoesEntityExist(v) and DoesEntityExist(tPed) and GetGameTimer() < flightDl do
+                    NetworkRequestControlOfEntity(v)
+                    local dt = Clamp(GetFrameTime(), 0.004, 0.06)
+                    local curT, curVel = GetEntityCoords(tPed), GetEntityVelocity(tPed)
+                    local vc = GetEntityCoords(v)
+                    local targetZ = (curT.z - footDrop) - roofH
+                    if vc.z >= (targetZ - 3.5) then break end
+                    pcall(SetEntityCollision, v, false, true)
+                    pcall(SetEntityRotation, v, 0.0, 0.0, GetEntityHeading(tPed), 2, true)
+                    SetEntityCoordsNoOffset(v, curT.x + curVel.x * 0.14, curT.y + curVel.y * 0.14, vc.z + (upSpd * dt), false, false, false)
+                    ActivatePhysics(v)
+                    SetEntityVelocity(v, 0.0, 0.0, upSpd)
+                    Wait(0)
+                end
+
+                if Running and DoesEntityExist(v) and DoesEntityExist(tPed) then
+                    PrepVehiclePhysics(v)
+                    pcall(SetEntityCollision, v, true, true)
+                    local curT = GetEntityCoords(tPed)
+                    tHead = GetEntityHeading(tPed)
+                    pcall(SetEntityRotation, v, 0.0, 0.0, tHead, 2, true)
+                    SetEntityCoordsNoOffset(v, curT.x, curT.y, (curT.z - footDrop) - roofH, true, true, true)
+                    SetEntityVelocity(v, 0.0, 0.0, 40.0)
+                    Wait(0)
                     for f = 1, 16 do
                         if not Running or not DoesEntityExist(v) then break end
                         NetworkRequestControlOfEntity(v)
-                        if DoesEntityExist(tPed) and f <= 5 then
-                            local curT = GetEntityCoords(tPed)
-                            local curV = GetEntityCoords(v)
-                            SetEntityCoordsNoOffset(v, curT.x, curT.y, curV.z, true, true, true)
+                        if DoesEntityExist(tPed) and f <= 4 then
+                            local ct2 = GetEntityCoords(tPed)
+                            local cv2 = GetEntityCoords(v)
+                            SetEntityCoordsNoOffset(v, ct2.x, ct2.y, cv2.z, true, true, true)
                         end
                         pcall(SetEntityRotation, v, 0.0, 0.0, tHead, 2, true)
-                        SetEntityVelocity(v, hd.x * 8.0, hd.y * 8.0, 92.0)
-                        pcall(ApplyForceToEntity, v, 1, 0.0, 0.0, 55.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
+                        SetEntityVelocity(v, 0.0, 0.0, 105.0)
+                        pcall(ApplyForceToEntity, v, 1, 0.0, 0.0, 65.0, 0.0, 0.0, 0.0, 0, false, true, true, false, true)
                         Wait(0)
                     end
                     pcall(SetEntityAngularVelocity, v, math.random() * 4.0 - 2.0, math.random() * 4.0 - 2.0, math.random() * 6.0 - 3.0)
-                else
-                    for f = 1, 18 do
+                end
+            else
+                -- Ram Player: spawn 100m away horizontally in open air, let server sync, then fly into player
+                local rawDir = camFwd
+                if not rawDir then
+                    local toT = tc0 - origPos
+                    rawDir = (#toT > 1.0) and toT or RotationToDirection(GetGameplayCamRot(2))
+                end
+                local hd = vector3(rawDir.x, rawDir.y, 0.0)
+                local hl = #hd
+                hd = (hl > 0.01) and (hd / hl) or vector3(0.0, 1.0, 0.0)
+
+                local startPos = vector3(tc0.x - hd.x * 100.0, tc0.y - hd.y * 100.0, tc0.z + 6.0)
+                RequestCollisionAtCoord(startPos.x, startPos.y, startPos.z)
+                if State.freecamStealthVeh then pcall(SetEntityAlpha, v, 0, false) end
+                PrepVehiclePhysics(v)
+                pcall(SetEntityCollision, v, false, true)
+                SetEntityCoordsNoOffset(v, startPos.x, startPos.y, startPos.z, false, false, false)
+                SetEntityHeading(v, math.deg(math.atan(-hd.x, hd.y)))
+                SetEntityVelocity(v, hd.x * 95.0, hd.y * 95.0, 0.0)
+                Wait(140)
+
+                local cruiseSpd = 98.0
+                local flightDl = GetGameTimer() + 1850
+                while Running and DoesEntityExist(v) and DoesEntityExist(tPed) and GetGameTimer() < flightDl do
+                    NetworkRequestControlOfEntity(v)
+                    local dt = Clamp(GetFrameTime(), 0.004, 0.06)
+                    local curT, curVel = GetEntityCoords(tPed), GetEntityVelocity(tPed)
+                    local vc = GetEntityCoords(v)
+                    local aimPt = vector3(curT.x + curVel.x * 0.14, curT.y + curVel.y * 0.14, curT.z - 0.3)
+                    local dir = aimPt - vc
+                    local curD = #dir
+                    if curD <= 12.0 then break end
+                    local u = dir / curD
+                    local nxt = vc + u * math.min(curD, cruiseSpd * dt)
+                    pcall(SetEntityCollision, v, false, true)
+                    SetEntityCoordsNoOffset(v, nxt.x, nxt.y, nxt.z, false, false, false)
+                    SetEntityHeading(v, math.deg(math.atan(-u.x, u.y)))
+                    ActivatePhysics(v)
+                    SetEntityVelocity(v, u.x * cruiseSpd, u.y * cruiseSpd, u.z * cruiseSpd)
+                    Wait(0)
+                end
+
+                if Running and DoesEntityExist(v) and DoesEntityExist(tPed) then
+                    PrepVehiclePhysics(v)
+                    pcall(SetEntityCollision, v, true, true)
+                    for _ = 1, 18 do
                         if not Running or not DoesEntityExist(v) or not DoesEntityExist(tPed) then break end
                         NetworkRequestControlOfEntity(v)
                         local curT, curVel = GetEntityCoords(tPed), GetEntityVelocity(tPed)
@@ -2094,6 +2119,105 @@ local function ClaimVehAnyOccupancy(v)
     return NetworkHasControlOfEntity(v)
 end
 
+local function EjectOccupantsWithJackAnim(veh)
+    if not veh or veh == 0 or not DoesEntityExist(veh) then return false end
+    local me = PlayerPedId()
+    local myId = PlayerId()
+    local hasOccupant = false
+    for s = -1, 6 do
+        local occ = GetPedInVehicleSeat(veh, s)
+        if occ and occ ~= 0 and occ ~= me and DoesEntityExist(occ) then
+            hasOccupant = true
+            break
+        end
+    end
+    if not hasOccupant then return true end
+
+    local orig = GetEntityCoords(me)
+    local origH = GetEntityHeading(me)
+    local origVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+    local origSeat = -1
+    if origVeh ~= 0 and DoesEntityExist(origVeh) then
+        for s = -1, 16 do
+            if GetPedInVehicleSeat(origVeh, s) == me then origSeat = s; break end
+        end
+    end
+    local wasFreeze = State.freecam or State.noclip
+
+    pcall(SetEntityAsMissionEntity, veh, true, true)
+    local dl = GetGameTimer() + 180
+    while Running and GetGameTimer() < dl do
+        NetworkRequestControlOfEntity(veh)
+        if NetworkHasControlOfEntity(veh) then break end
+        Wait(10)
+    end
+    pcall(SetVehicleDoorsLocked, veh, 1)
+    if type(SetVehicleDoorsLockedForAllPlayers) == "function" then pcall(SetVehicleDoorsLockedForAllPlayers, veh, false) end
+    if type(SetVehicleDoorsLockedForPlayer) == "function" then pcall(SetVehicleDoorsLockedForPlayer, veh, myId, false) end
+
+    for seat = -1, 6 do
+        if not Running or not DoesEntityExist(veh) then break end
+        local occ = GetPedInVehicleSeat(veh, seat)
+        if occ and occ ~= 0 and occ ~= me and DoesEntityExist(occ) then
+            local isRight = (seat == 0 or seat == 2 or seat == 4 or seat == 6)
+            local isRear = (seat >= 1)
+            local dp = GetOffsetFromEntityInWorldCoords(veh, isRight and 1.22 or -1.22, isRear and -0.65 or 0.15, 0.0)
+            local vHead = GetEntityHeading(veh)
+            local faceHead = (vHead + (isRight and 90.0 or -90.0)) % 360.0
+            local vc = GetEntityCoords(veh)
+            RequestCollisionAtCoord(vc.x, vc.y, vc.z)
+            ClearPedTasksImmediately(me)
+            FreezeEntityPosition(me, false)
+            SyncGrandPositionAc()
+            SetEntityCoordsNoOffset(me, dp.x, dp.y, dp.z, false, false, false)
+            SetEntityHeading(me, faceHead)
+            SetEntityVelocity(me, 0.0, 0.0, 0.0)
+            SyncGrandPositionAc()
+            if GetEntitySpeed(veh) > 3.5 then
+                pcall(SetVehicleForwardSpeed, veh, 0.0)
+                pcall(SetEntityVelocity, veh, 0.0, 0.0, 0.0)
+            end
+            -- Online car-jacking enter animation (flag 16) forces remote occupants out cleanly on Grand RP
+            TaskEnterVehicle(me, veh, 4500, seat, 2.0, 16, 0)
+            local pulledOut = false
+            local jackEnd = GetGameTimer() + 3400
+            while Running and GetGameTimer() < jackEnd do
+                Wait(25)
+                if not DoesEntityExist(occ) or not DoesEntityExist(veh) then break end
+                if not IsPedInVehicle(occ, veh, false) or GetPedInVehicleSeat(veh, seat) ~= occ then
+                    pulledOut = true
+                    Wait(260)
+                    break
+                end
+                if IsPedInVehicle(me, veh, false) then
+                    pulledOut = true
+                    Wait(120)
+                    break
+                end
+            end
+            if not pulledOut and DoesEntityExist(occ) and DoesEntityExist(veh) and IsPedInVehicle(occ, veh, false) then
+                NetworkRequestControlOfEntity(occ)
+                if type(TaskLeaveVehicle) == "function" then pcall(TaskLeaveVehicle, occ, veh, 4160) end
+                Wait(220)
+            end
+        end
+    end
+
+    ClearPedTasksImmediately(me)
+    RequestCollisionAtCoord(orig.x, orig.y, orig.z)
+    SyncGrandPositionAc()
+    SetEntityCoordsNoOffset(me, orig.x, orig.y, orig.z, false, false, false)
+    SetEntityHeading(me, origH)
+    SetEntityVelocity(me, 0.0, 0.0, 0.0)
+    if origVeh ~= 0 and origVeh ~= veh and DoesEntityExist(origVeh) and IsVehicleSeatFree(origVeh, origSeat) then
+        Wait(20)
+        SetPedIntoVehicle(me, origVeh, origSeat)
+    end
+    if wasFreeze then FreezeEntityPosition(me, true) end
+    SyncGrandPositionAc()
+    return true
+end
+
 local function ToggleHoverFreezeVehicle(v)
     if not v or v == 0 or not DoesEntityExist(v) then
         Notify("No vehicle targeted.")
@@ -2112,6 +2236,8 @@ local function ToggleHoverFreezeVehicle(v)
         return
     end
     CreateThread(function()
+        EjectOccupantsWithJackAnim(v)
+        if not DoesEntityExist(v) then return end
         ClaimVehAnyOccupancy(v)
         if not DoesEntityExist(v) then return end
         local c = GetEntityCoords(v)
@@ -2136,22 +2262,8 @@ local function SyncedDeleteVehicle(v)
     end
     Runtime.frozenVehs[v] = nil
     CreateThread(function()
-        local me = PlayerPedId()
         pcall(FreezeEntityPosition, v, false)
-        for seat = -1, 6 do
-            local occ = GetPedInVehicleSeat(v, seat)
-            if occ and occ ~= 0 and occ ~= me and DoesEntityExist(occ) then
-                pcall(ClearPedTasksImmediately, occ)
-                if type(TaskLeaveVehicle) == "function" then pcall(TaskLeaveVehicle, occ, v, 16) end
-            end
-        end
-        local waitSeatDl = GetGameTimer() + 120
-        while Running and DoesEntityExist(v) and not IsVehicleSeatFree(v, -1) and GetGameTimer() < waitSeatDl do
-            local drv = GetPedInVehicleSeat(v, -1)
-            if drv and drv ~= 0 and drv ~= me then pcall(ClearPedTasksImmediately, drv) end
-            Wait(15)
-        end
-
+        EjectOccupantsWithJackAnim(v)
         if DoesEntityExist(v) then
             ClaimVehAnyOccupancy(v)
         end
@@ -2502,20 +2614,30 @@ GetItemsForPage = function(page)
                 Runtime.hoveredPlayerPid = nil
             end })
         end
+        local pList = {}
         for _, pid in ipairs(GetActivePlayersList()) do
             local sid = GetPlayerServerId(pid)
             local rawName = State.streamerMode and ("Player #" .. sid) or (GetPlayerName(pid) or "Unknown")
             local tp = GetPlayerPed(pid)
-            local dTxt = (tp ~= 0 and DoesEntityExist(tp)) and string.format("%.0fm", #(myC - GetEntityCoords(tp))) or "--"
-            local isSel = (State.selectedPlayer == pid)
+            local hasPed = (tp ~= 0 and DoesEntityExist(tp))
+            local dVal = hasPed and #(myC - GetEntityCoords(tp)) or 9999999.0
+            local dTxt = hasPed and string.format("%.0fm", dVal) or "--"
+            pList[#pList + 1] = { pid = pid, sid = sid, rawName = rawName, dVal = dVal, dTxt = dTxt }
+        end
+        table.sort(pList, function(a, b)
+            if a.dVal ~= b.dVal then return a.dVal < b.dVal end
+            return a.sid < b.sid
+        end)
+        for _, p in ipairs(pList) do
+            local isSel = (State.selectedPlayer == p.pid)
             table.insert(items, {
-                label = string.format("[%d] %s  (%s)%s", sid, rawName, dTxt, isSel and " [TGT]" or ""),
+                label = string.format("[%d] %s  (%s)%s", p.sid, p.rawName, p.dTxt, isSel and " [TGT]" or ""),
                 type = "action",
-                playerPid = pid,
-                desc = string.format("Target: %s | Distance: %s | Enter for actions", rawName, dTxt),
+                playerPid = p.pid,
+                desc = string.format("Target: %s | Distance: %s | Enter for actions", p.rawName, p.dTxt),
                 onSelect = function()
-                    State.selectedPlayer = pid
-                    PushMenu("player_actions", string.format("[%d] %s", sid, rawName))
+                    State.selectedPlayer = p.pid
+                    PushMenu("player_actions", string.format("[%d] %s", p.sid, p.rawName))
                 end
             })
         end
@@ -2716,7 +2838,14 @@ GetItemsForPage = function(page)
         local pid = State.selectedPlayer
         local tPed = (pid and NetworkIsPlayerActive(pid)) and GetPlayerPed(pid) or 0
         return {
-            { label = "Kick From Vehicle", type = "action", warn = true, desc = "Eject target from vehicle", onSelect = function() if DoesEntityExist(tPed) then ClearPedTasksImmediately(tPed) end end },
+            { label = "Kick From Vehicle", type = "action", warn = true, desc = "Eject target via Online jack animation", onSelect = function()
+                if DoesEntityExist(tPed) and IsPedInAnyVehicle(tPed, false) then
+                    local tv = GetVehiclePedIsIn(tPed, false)
+                    CreateThread(function() EjectOccupantsWithJackAnim(tv) end)
+                else
+                    Notify("Player is not in a vehicle.")
+                end
+            end },
             { label = "Warp Into Vehicle", type = "action", desc = "Teleport into passenger seat", onSelect = function()
                 if DoesEntityExist(tPed) and IsPedInAnyVehicle(tPed, false) then SetPedIntoVehicle(PlayerPedId(), GetVehiclePedIsIn(tPed, false), -2) end
             end },
@@ -4182,12 +4311,41 @@ local function TickFreecam(ped, pid)
                 and not Runtime.fcBusy and not Runtime.fcStackBusy then
                 Runtime.fcStackBusy = true
                 CreateThread(function()
-                    local myVeh = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or 0
+                    local me = PlayerPedId()
+                    local myVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+                    local origPos = GetEntityCoords(me)
                     local tc = GetEntityCoords(Runtime.fcStackPed)
                     local list = FindNearbyVehiclesSorted(tc, State.freecamRange or 150.0, 1, myVeh)
-                    if list[1] then
-                        ClaimVehicleFast(list[1], false, true)
-                        Runtime.fcStackVeh = list[1]
+                    if list[1] and DoesEntityExist(list[1]) then
+                        local cand = list[1]
+                        -- Always sit inside driver seat of the car first so network ownership settles before stacking
+                        FreezeEntityPosition(me, false)
+                        SetPedIntoVehicle(me, cand, -1)
+                        local sitDl = GetGameTimer() + 260
+                        while Running and DoesEntityExist(cand) and GetGameTimer() < sitDl do
+                            NetworkRequestControlOfEntity(cand)
+                            if GetPedInVehicleSeat(cand, -1) == me and NetworkHasControlOfEntity(cand) then break end
+                            Wait(15)
+                        end
+                        Wait(80)
+                        pcall(SetEntityAsMissionEntity, cand, true, true)
+                        if type(VehToNet) == "function" then
+                            local ok, n = pcall(VehToNet, cand)
+                            if ok and n and n ~= 0 then
+                                pcall(SetNetworkIdExistsOnAllMachines, n, true)
+                                pcall(SetNetworkIdCanMigrate, n, true)
+                            end
+                        end
+                        ClearPedTasksImmediately(me)
+                        if myVeh ~= 0 and myVeh ~= cand and DoesEntityExist(myVeh) then
+                            SetPedIntoVehicle(me, myVeh, -1)
+                        else
+                            SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z, false, false, false)
+                            SetEntityVelocity(me, 0.0, 0.0, 0.0)
+                            if State.freecam or State.noclip then FreezeEntityPosition(me, true) end
+                        end
+                        SyncGrandPositionAc()
+                        Runtime.fcStackVeh = cand
                         Runtime.fcStackClaimMs = GetGameTimer()
                     end
                     Runtime.fcStackBusy = false
@@ -4197,8 +4355,8 @@ local function TickFreecam(ped, pid)
                 local tc = GetEntityCoords(Runtime.fcStackPed)
                 NetworkRequestControlOfEntity(Runtime.fcStackVeh)
                 PrepVehiclePhysics(Runtime.fcStackVeh)
-                SetEntityCoordsNoOffset(Runtime.fcStackVeh, tc.x, tc.y, tc.z + 0.45, false, false, false)
-                SetEntityVelocity(Runtime.fcStackVeh, 0.0, 0.0, -2.5)
+                SetEntityCoordsNoOffset(Runtime.fcStackVeh, tc.x, tc.y, tc.z + 0.90, false, false, false)
+                SetEntityVelocity(Runtime.fcStackVeh, 0.0, 0.0, -3.5)
             end
         end
     end
