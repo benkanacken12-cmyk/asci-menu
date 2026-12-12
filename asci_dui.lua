@@ -1,5 +1,5 @@
-﻿--==============================================================================
--- ASCI Remake - Standalone FiveM DUI Script (Loads UI from GitHub Pages)
+--==============================================================================
+-- PHANTOM Menu - Standalone FiveM DUI Script (Loads UI from GitHub Pages)
 --==============================================================================
 local DUI_URL = "https://benkanacken12-cmyk.github.io/asci-menu/"
 local duiObj = CreateDui(DUI_URL, 1920, 1080)
@@ -227,6 +227,24 @@ local State = {
 local ReviveModes = { "Native", "Hospital", "Instant" }
 
 local PedPresets = {
+    -- Addon / Character Peds (work on servers with streamed addon peds)
+    { label = "Mario", model = "mario" },
+    { label = "Luigi", model = "luigi" },
+    { label = "Yoshi", model = "yoshi" },
+    { label = "SpongeBob", model = "spongebob" },
+    { label = "Goku", model = "goku" },
+    { label = "Naruto", model = "naruto" },
+    { label = "Deadpool", model = "deadpool" },
+    { label = "Spiderman", model = "spiderman" },
+    { label = "Batman", model = "batman" },
+    { label = "Shrek", model = "shrek" },
+    { label = "Walter White", model = "walterwhite" },
+    { label = "Mr. Bean", model = "mrbean" },
+    { label = "Sonic", model = "sonic" },
+    { label = "CJ (San Andreas)", model = "cj" },
+    { label = "Kermit", model = "kermit" },
+    { label = "Darth Vader", model = "darthvader" },
+    -- Standard GTA V Peds
     { label = "MP Male", model = "mp_m_freemode_01" },
     { label = "MP Female", model = "mp_f_freemode_01" },
     { label = "Alien", model = "s_m_m_movalien_01" },
@@ -397,7 +415,7 @@ local TeleportLocations = {
 
 local function Notify(msg)
     SetNotificationTextEntry("STRING")
-    AddTextComponentSubstringPlayerName("~y~[ASCI]~s~ " .. tostring(msg))
+    AddTextComponentSubstringPlayerName("~y~[PHANTOM]~s~ " .. tostring(msg))
     DrawNotification(false, true)
 end
 
@@ -669,14 +687,14 @@ end
 GetItemsForPage = function(page)
     if page == "main" then
         return {
-            { label = "Self", icon = "ðŸ‘¤", type = "submenu", target = "self_health", subtitle = "SELF", desc = "Health, Movement, Wardrobe, Peds, Animations & Walk Styles" },
-            { label = "Players", icon = "ðŸ‘¥", type = "submenu", target = "players", subtitle = "PLAYERS", desc = "Online Players, Spectate, Troll & Vehicle Actions" },
-            { label = "Vehicle", icon = "ðŸš—", type = "submenu", target = "veh_spawner", subtitle = "VEHICLE", desc = "Spawner, Addons, Your Vehicle & Tuning" },
-            { label = "Weapon", icon = "ðŸ”«", type = "submenu", target = "weapon_general", subtitle = "WEAPON", desc = "Weapon General, Visuals & Play Game Guns" },
-            { label = "Visuals", icon = "ðŸ‘ï¸", type = "submenu", target = "visuals_esp", subtitle = "VISUALS", desc = "ESP, Customize Vision & World Weather/Time" },
-            { label = "Protections", icon = "ðŸ›¡ï¸", type = "submenu", target = "protections", subtitle = "PROTECTIONS", desc = "Anti-Ragdoll, Anti-Taze, Anti-Freeze & Entity Protections" },
-            { label = "Search", icon = "ðŸ”", type = "submenu", target = "search", subtitle = "SEARCH", desc = "Search across all menu features" },
-            { label = "Settings", icon = "âš™ï¸", type = "submenu", target = "settings_main", subtitle = "SETTINGS", desc = "Keybinds, Configs, Themes & Teleports" },
+            { label = "Self", icon = "self", type = "submenu", target = "self_health", subtitle = "SELF", desc = "Health, Movement, Wardrobe, Peds, Animations & Walk Styles" },
+            { label = "Players", icon = "players", type = "submenu", target = "players", subtitle = "PLAYERS", desc = "Online Players, Spectate, Troll & Vehicle Actions" },
+            { label = "Vehicle", icon = "vehicle", type = "submenu", target = "veh_spawner", subtitle = "VEHICLE", desc = "Spawner, Addons, Your Vehicle & Tuning" },
+            { label = "Weapon", icon = "weapon", type = "submenu", target = "weapon_general", subtitle = "WEAPON", desc = "Weapon General, Visuals & Play Game Guns" },
+            { label = "Visuals", icon = "visuals", type = "submenu", target = "visuals_esp", subtitle = "VISUALS", desc = "ESP, Customize Vision & World Weather/Time" },
+            { label = "Protections", icon = "protections", type = "submenu", target = "protections", subtitle = "PROTECTIONS", desc = "Anti-Ragdoll, Anti-Taze, Anti-Freeze & Entity Protections" },
+            { label = "Search", icon = "search", type = "submenu", target = "search", subtitle = "SEARCH", desc = "Search across all menu features" },
+            { label = "Settings", icon = "settings", type = "submenu", target = "settings_main", subtitle = "SETTINGS", desc = "Keybinds, Configs, Themes & Teleports" },
         }
 
     -- SELF
@@ -900,6 +918,30 @@ GetItemsForPage = function(page)
             { label = "Steal Outfit", type = "action", desc = "Copy player's ped clothing/components", onSelect = function()
                 ClonePedToTarget(tPed, PlayerPedId())
                 Notify("Outfit copied.")
+            end },
+            { label = "Force Carry Player", type = "action", warn = true, desc = "Attach & carry selected player on shoulder", onSelect = function()
+                local me = PlayerPedId()
+                if RequestAnimDictSync("missfinale_c2mcs_1") then
+                    TaskPlayAnim(me, "missfinale_c2mcs_1", "fin_c2_mcs_1_camman", 8.0, -8.0, -1, 49, 0, false, false, false)
+                end
+                AttachEntityToEntity(tPed, me, 0, 0.27, 0.15, 0.63, 0.5, 0.5, 180.0, false, false, false, false, 2, false)
+                Notify("Carrying player.")
+            end },
+            { label = "Piggyback Player", type = "action", warn = true, desc = "Attach onto player's back (piggyback)", onSelect = function()
+                local me = PlayerPedId()
+                if RequestAnimDictSync("anim@arena@celeb@flat@solo@no_props@") then
+                    TaskPlayAnim(me, "anim@arena@celeb@flat@solo@no_props@", "piggyback_c_player_a", 8.0, -8.0, -1, 49, 0, false, false, false)
+                end
+                AttachEntityToEntity(me, tPed, 0, 0.0, -0.07, 0.45, 0.5, 0.5, 0.0, false, false, false, false, 2, false)
+            end },
+            { label = "Attach To Player", type = "action", desc = "Attach your ped to target player", onSelect = function()
+                AttachEntityToEntity(PlayerPedId(), tPed, 0, 0.0, -0.8, 0.0, 0.0, 0.0, 0.0, false, false, false, false, 2, false)
+            end },
+            { label = "Detach / Stop Carry", type = "action", desc = "Detach self and target & stop carry anim", onSelect = function()
+                local me = PlayerPedId()
+                DetachEntity(me, true, false)
+                DetachEntity(tPed, true, false)
+                ClearPedTasksImmediately(me)
             end },
             { label = "Clone Player Ped", type = "action", desc = "Spawn a ped clone of player", onSelect = function() ClonePed(tPed, true, false, true) end },
         }
@@ -1681,4 +1723,3 @@ CreateThread(function()
         if State.antiParticle then RemoveParticleFxInRange(GetEntityCoords(ped), 15.0) end
     end
 end)
-

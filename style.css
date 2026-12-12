@@ -242,11 +242,14 @@ body {
 }
 
 .item-icon {
-    width: 15px;
-    text-align: center;
-    font-size: 12px;
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     color: var(--accent);
-    opacity: 0.9;
+    opacity: 0.95;
+    flex-shrink: 0;
 }
 
 .item-label {
