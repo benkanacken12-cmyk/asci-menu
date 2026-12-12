@@ -333,6 +333,12 @@ local State = {
         repairVeh = -1,
     },
     customBinds = {},
+
+    -- Config Profiles (Active & Auto-Load metadata)
+    activeConfigId = nil,
+    activeConfigName = nil,
+    autoLoadConfigId = nil,
+    autoLoadConfigName = nil,
 }
 
 --==============================================================================
@@ -644,10 +650,17 @@ local function KeyboardInput(promptText, defaultText, maxLength)
         DisableAllControlActions(0)
         Wait(0)
     end
-    if UpdateOnscreenKeyboard() ~= 2 then
-        return GetOnscreenKeyboardResult()
+    local result = (UpdateOnscreenKeyboard() ~= 2) and GetOnscreenKeyboardResult() or nil
+    local guardEnd = GetGameTimer() + 220
+    while GetGameTimer() < guardEnd do
+        DisableControlAction(0, 176, true)
+        DisableControlAction(0, 177, true)
+        DisableControlAction(0, 194, true)
+        DisableControlAction(0, 199, true)
+        DisableControlAction(0, 200, true)
+        Wait(0)
     end
-    return nil
+    return result
 end
 
 local function RequestModelSync(model)
@@ -966,6 +979,9 @@ local Runtime = {
     fpsLastShadowMs = 0,
     fpsLastClearMs = 0,
     fpsShadowsOff = false,
+    selectedConfigId = nil,
+    configAutoToggle = false,
+    configsLoadedHooksPending = false,
 }
 
 local function SyncGrandPositionAc()
@@ -1771,15 +1787,517 @@ local function ApplyGrandBypass(enable)
 end
 
 --==============================================================================
--- Config Persistence (KVP)
+-- Config Persistence & Named Profiles (KVP)
 --==============================================================================
 
-local function SaveConfig()
+local ResetFpsSettings
+local ApplyLoadedConfigEffects
+local SaveConfig
+
+local ConfigStateFields = {
+    -- Self Health & Movement
+    "reviveMode", "godmode", "semiGodmode", "autoHeal", "autoArmor", "maxHealthVal", "invisible", "tinyPed",
+    "noclipSpeed", "freecamSpeed", "freecamRange", "freecamStealthVeh", "freecamMode",
+    "blackholeRadius", "blackholeForce", "blackholeSwirl",
+    "flySpeed", "fastRun", "runMultiplier", "superJump", "fastSwim", "superSlide", "infStamina", "noRagdoll",
+    -- Peds & Players UI
+    "keepClothes", "keepClipset", "playerTargetSnapline",
+    -- Vehicle
+    "spawnInVehicle", "spawnMaxed", "spawnLocked", "despawnOld",
+    "vehGod", "vehAutoRepair", "hornBoost", "hornBoostPower", "shiftBoost", "vehicleJump",
+    "driftMode", "flyVehicle", "engineBoost", "instantBrake", "autoFlip", "seatbelt",
+    "rainbowPaint", "invisibleVeh", "noGravityVeh", "neonEnabled", "windowTintIndex",
+    -- Weapon
+    "infAmmo", "infClip", "rapidFire", "explosiveAmmo", "fireAmmo", "oneShot", "damageMult",
+    "invisibleWeapon", "rainbowWeaponTint", "deleteGun", "teleportGun", "explosionGun",
+    "gravityGun", "vehicleGun", "pedGun", "eyesRocket", "holdVehicleInHand",
+    -- Radar & Visuals & World
+    "radarRange", "radarFreeOnly",
+    "espBoxes", "espSkeleton", "espNames", "espDistance", "espHealth", "espLines", "espVehicles", "espShowDead", "espRange",
+    "nightVision", "thermalVision", "clearVision", "crosshair", "fovOverride", "customFov",
+    "largeMinimap", "lockTime", "timeHour", "weatherIndex", "blackout",
+    -- Protections & FiveM
+    "antiRagdoll", "antiTaze", "antiFreeze", "antiFire", "antiExplosion", "antiAttach", "antiParticle",
+    "antiWeaponRemove", "antiVehicleKick", "antiAfk", "hideHud", "forceRadar", "streamerMode",
+    -- FPS / Performance
+    "fpsBoostLod", "fpsLodScale", "fpsNoShadows", "fpsNoDecals", "fpsReduceTraffic", "fpsDensityMult",
+    "fpsNoWeatherFx", "fpsAutoClearFx",
+    -- Damager
+    "damagerEnabled", "damagerMode", "damagerBone", "damagerDamage", "damagerFov", "damagerMaxDist",
+    "damagerDelayMs", "damagerRequireWeapon", "damagerVisibleOnly", "damagerIgnoreDead", "damagerIgnoreNpcs",
+    "damagerFlareBurn", "damagerDrawFov", "damagerRainbowFov", "damagerTargetDot",
+    "damagerAutoFollowup", "damagerMultiTarget",
+    -- Grand RP Bypass
+    "grandAcBypass", "grandWeaponAc", "grandPosAc", "grandMoveAc", "grandGodAc",
+    "grandBlockSs", "grandBlockDisarm", "grandAntiPrison", "grandAdminRadar", "grandKeepNpcs",
+}
+
+local DefaultStateBaseline = {}
+for _, k in ipairs(ConfigStateFields) do
+    DefaultStateBaseline[k] = State[k]
+end
+
+local ConfigMgr = {
+    INDEX_KEY = "asci_cfg_index",
+    DATA_PREFIX = "asci_cfg_data_",
+    AUTOLOAD_KEY = "asci_autoload_cfg_id",
+    ACTIVE_KEY = "asci_active_cfg_id",
+    _cache = nil,
+}
+
+function ConfigMgr.ClampNum(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+function ConfigMgr.SanitizeName(raw)
+    if raw == nil then return nil end
+    local s = tostring(raw):gsub("[%c]+", " "):gsub("%s+", " "):match("^%s*(.-)%s*$")
+    if not s or s == "" then return nil end
+    if #s > 24 then
+        s = string.sub(s, 1, 24):match("^%s*(.-)%s*$")
+    end
+    return (s and s ~= "") and s or nil
+end
+
+function ConfigMgr.NowTimestamp()
+    if type(GetLocalTime) == "function" then
+        local ok, y, m, d, hh, mm = pcall(GetLocalTime)
+        if ok and type(y) == "number" and y >= 2000 then
+            return string.format("%04d-%02d-%02d %02d:%02d", y, m or 1, d or 1, hh or 0, mm or 0)
+        end
+    end
+    return "saved"
+end
+
+function ConfigMgr.DeleteKvpKey(key)
+    if type(DeleteResourceKvp) == "function" then
+        pcall(DeleteResourceKvp, key)
+    else
+        pcall(SetResourceKvp, key, "")
+    end
+end
+
+function ConfigMgr.ReadIndex(forceReload)
+    if ConfigMgr._cache and not forceReload then
+        return ConfigMgr._cache
+    end
+    local out = {}
+    local raw = GetResourceKvpString(ConfigMgr.INDEX_KEY)
+    if raw and raw ~= "" then
+        local ok, decoded = pcall(json.decode, raw)
+        if ok and type(decoded) == "table" then
+            local seenId = {}
+            for _, entry in ipairs(decoded) do
+                if type(entry) == "table" and type(entry.id) == "string" and entry.id ~= "" and not seenId[entry.id] then
+                    local nm = ConfigMgr.SanitizeName(entry.name)
+                    if nm then
+                        seenId[entry.id] = true
+                        out[#out + 1] = {
+                            id = entry.id,
+                            name = nm,
+                            updatedAt = type(entry.updatedAt) == "string" and entry.updatedAt or "saved",
+                        }
+                    end
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b) return string.lower(a.name) < string.lower(b.name) end)
+    ConfigMgr._cache = out
+    return out
+end
+
+function ConfigMgr.WriteIndex(list)
+    table.sort(list, function(a, b) return string.lower(a.name) < string.lower(b.name) end)
+    ConfigMgr._cache = list
+    SetResourceKvp(ConfigMgr.INDEX_KEY, json.encode(list))
+end
+
+function ConfigMgr.FindById(id)
+    if not id or id == "" then return nil, nil end
+    local list = ConfigMgr.ReadIndex()
+    for i, e in ipairs(list) do
+        if e.id == id then return e, i end
+    end
+    return nil, nil
+end
+
+function ConfigMgr.FindByName(name, excludeId)
+    if not name then return nil end
+    local target = string.lower(name)
+    for _, e in ipairs(ConfigMgr.ReadIndex()) do
+        if e.id ~= excludeId and string.lower(e.name) == target then
+            return e
+        end
+    end
+    return nil
+end
+
+function ConfigMgr.NextDefaultName()
+    local idx = 1
+    while idx < 500 do
+        local cand = "Config " .. tostring(idx)
+        if not ConfigMgr.FindByName(cand) then
+            return cand
+        end
+        idx = idx + 1
+    end
+    return "Config " .. tostring(math.random(500, 9999))
+end
+
+function ConfigMgr.NextCopyName(baseName)
+    local root = ConfigMgr.SanitizeName(baseName) or "Config"
+    local base = string.sub(root, 1, 18):match("^%s*(.-)%s*$") .. " Copy"
+    base = ConfigMgr.SanitizeName(base) or "Config Copy"
+    if not ConfigMgr.FindByName(base) then return base end
+    for i = 2, 99 do
+        local suffix = " " .. tostring(i)
+        local cand = string.sub(base, 1, 24 - #suffix) .. suffix
+        if not ConfigMgr.FindByName(cand) then return cand end
+    end
+    return ConfigMgr.NextDefaultName()
+end
+
+function ConfigMgr.CaptureSnapshot(cfgName)
+    local stSnap = {}
+    for _, k in ipairs(ConfigStateFields) do
+        local val = State[k]
+        if type(val) == "boolean" or type(val) == "number" then
+            stSnap[k] = val
+        end
+    end
+    local bindsSnap = {}
+    for k, v in pairs(State.binds) do
+        if type(v) == "number" then bindsSnap[k] = v end
+    end
+    local customSnap = {}
+    for id, cb in pairs(State.customBinds) do
+        if type(cb) == "table" and type(cb.code) == "number" then
+            customSnap[id] = { id = id, label = cb.label, page = cb.page, itemKey = cb.itemKey, code = cb.code }
+        end
+    end
+    return {
+        version = 1,
+        name = cfgName,
+        updatedAt = ConfigMgr.NowTimestamp(),
+        menu = {
+            accentIndex = Menu.accentIndex,
+            keybindIndex = Menu.keybindIndex,
+            posX = Menu.posX,
+            posY = Menu.posY,
+            watermark = Menu.watermark == true,
+            sounds = Menu.sounds == true,
+        },
+        state = stSnap,
+        showKeybindsHud = (State.showKeybindsHud == true),
+        binds = bindsSnap,
+        customBinds = customSnap,
+    }
+end
+
+function ConfigMgr.ApplySnapshotData(data)
+    if type(data) ~= "table" then return end
+    if type(data.menu) == "table" then
+        local m = data.menu
+        if type(m.accentIndex) == "number" and ThemePresets[math.floor(m.accentIndex)] then
+            Menu.accentIndex = math.floor(m.accentIndex)
+            local t = ThemePresets[Menu.accentIndex]
+            Menu.accent = { r = t.r, g = t.g, b = t.b }
+        end
+        if type(m.keybindIndex) == "number" and Keybinds[math.floor(m.keybindIndex)] then
+            Menu.keybindIndex = math.floor(m.keybindIndex)
+        end
+        if type(m.posX) == "number" then Menu.posX = ConfigMgr.ClampNum(m.posX, 0.01, 0.72) end
+        if type(m.posY) == "number" then Menu.posY = ConfigMgr.ClampNum(m.posY, 0.02, 0.55) end
+        if type(m.watermark) == "boolean" then Menu.watermark = m.watermark end
+        if type(m.sounds) == "boolean" then Menu.sounds = m.sounds end
+    end
+    if type(data.state) == "table" then
+        for _, k in ipairs(ConfigStateFields) do
+            local val = data.state[k]
+            if val ~= nil and type(val) == type(DefaultStateBaseline[k]) then
+                State[k] = val
+            end
+        end
+        State.fpsLodScale = ConfigMgr.ClampNum(State.fpsLodScale or 0.45, 0.25, 1.0)
+        State.fpsDensityMult = ConfigMgr.ClampNum(State.fpsDensityMult or 0.15, 0.0, 1.0)
+        State.weatherIndex = ConfigMgr.ClampNum(math.floor(State.weatherIndex or 1), 1, #WeatherList)
+        State.freecamMode = ConfigMgr.ClampNum(math.floor(State.freecamMode or 1), 1, #FreecamModes)
+        State.reviveMode = ConfigMgr.ClampNum(math.floor(State.reviveMode or 1), 1, #ReviveModes)
+        State.damagerMode = ConfigMgr.ClampNum(math.floor(State.damagerMode or 1), 1, #DamagerModes)
+        State.damagerBone = ConfigMgr.ClampNum(math.floor(State.damagerBone or 1), 1, #DamagerBones)
+    end
+    if type(data.showKeybindsHud) == "boolean" then
+        State.showKeybindsHud = data.showKeybindsHud
+    end
+    if type(data.binds) == "table" then
+        for k, _ in pairs(State.binds) do
+            local v = data.binds[k]
+            State.binds[k] = (type(v) == "number") and v or -1
+        end
+    end
+    if type(data.customBinds) == "table" then
+        State.customBinds = {}
+        for id, cb in pairs(data.customBinds) do
+            if type(cb) == "table" and type(cb.code) == "number" and type(cb.label) == "string" and type(cb.page) == "string" then
+                State.customBinds[id] = { id = id, label = cb.label, page = cb.page, itemKey = cb.itemKey, code = cb.code }
+            end
+        end
+    end
+    Runtime.configsLoadedHooksPending = true
+end
+
+function ConfigMgr.SaveSlot(id, cfgName)
+    local snap = ConfigMgr.CaptureSnapshot(cfgName)
+    SetResourceKvp(ConfigMgr.DATA_PREFIX .. id, json.encode(snap))
+    local list = ConfigMgr.ReadIndex()
+    local existing = nil
+    for _, e in ipairs(list) do
+        if e.id == id then existing = e break end
+    end
+    if existing then
+        existing.name = cfgName
+        existing.updatedAt = snap.updatedAt
+    else
+        existing = { id = id, name = cfgName, updatedAt = snap.updatedAt }
+        list[#list + 1] = existing
+    end
+    ConfigMgr.WriteIndex(list)
+    return existing
+end
+
+function ConfigMgr.Create(rawName)
+    local name = ConfigMgr.SanitizeName(rawName)
+    if not name then
+        Notify("Config name cannot be empty.")
+        return nil
+    end
+    if ConfigMgr.FindByName(name) then
+        Notify("Config '" .. name .. "' already exists.")
+        return nil
+    end
+    local id
+    repeat
+        id = "cfg_" .. tostring(GetGameTimer()) .. "_" .. tostring(math.random(1000, 9999))
+    until not ConfigMgr.FindById(id)
+    local entry = ConfigMgr.SaveSlot(id, name)
+    State.activeConfigId = entry.id
+    State.activeConfigName = entry.name
+    SetResourceKvp(ConfigMgr.ACTIVE_KEY, entry.id)
+    SaveConfig(true)
+    Notify("Created & saved config: " .. entry.name)
+    return entry
+end
+
+function ConfigMgr.Load(id, silent)
+    local entry = ConfigMgr.FindById(id)
+    if not entry then
+        if not silent then Notify("Config not found in index.") end
+        return false
+    end
+    local raw = GetResourceKvpString(ConfigMgr.DATA_PREFIX .. id)
+    if not raw or raw == "" then
+        if not silent then Notify("Config data missing for: " .. entry.name) end
+        return false
+    end
+    local ok, decoded = pcall(json.decode, raw)
+    if not ok or type(decoded) ~= "table" then
+        if not silent then Notify("Failed to parse config: " .. entry.name) end
+        return false
+    end
+    ConfigMgr.ApplySnapshotData(decoded)
+    State.activeConfigId = entry.id
+    State.activeConfigName = entry.name
+    SetResourceKvp(ConfigMgr.ACTIVE_KEY, entry.id)
+    if ApplyLoadedConfigEffects then
+        Runtime.configsLoadedHooksPending = false
+        pcall(ApplyLoadedConfigEffects)
+    end
+    if not silent then
+        SaveConfig(true)
+        Notify("Loaded config: " .. entry.name)
+    end
+    return true
+end
+
+function ConfigMgr.Overwrite(id)
+    local entry = ConfigMgr.FindById(id)
+    if not entry then
+        Notify("Config not found.")
+        return false
+    end
+    ConfigMgr.SaveSlot(id, entry.name)
+    State.activeConfigId = entry.id
+    State.activeConfigName = entry.name
+    SetResourceKvp(ConfigMgr.ACTIVE_KEY, entry.id)
+    SaveConfig(true)
+    Notify("Saved current settings -> " .. entry.name)
+    return true
+end
+
+function ConfigMgr.Rename(id, rawNewName)
+    local entry = ConfigMgr.FindById(id)
+    if not entry then
+        Notify("Config not found.")
+        return nil
+    end
+    local newName = ConfigMgr.SanitizeName(rawNewName)
+    if not newName then
+        Notify("Config name cannot be empty.")
+        return nil
+    end
+    if ConfigMgr.FindByName(newName, id) then
+        Notify("Config '" .. newName .. "' already exists.")
+        return nil
+    end
+    local raw = GetResourceKvpString(ConfigMgr.DATA_PREFIX .. id)
+    if raw and raw ~= "" then
+        local ok, decoded = pcall(json.decode, raw)
+        if ok and type(decoded) == "table" then
+            decoded.name = newName
+            decoded.updatedAt = ConfigMgr.NowTimestamp()
+            SetResourceKvp(ConfigMgr.DATA_PREFIX .. id, json.encode(decoded))
+            entry.updatedAt = decoded.updatedAt
+        end
+    end
+    entry.name = newName
+    ConfigMgr.WriteIndex(ConfigMgr.ReadIndex())
+    if State.activeConfigId == id then State.activeConfigName = newName end
+    if State.autoLoadConfigId == id then State.autoLoadConfigName = newName end
+    Notify("Renamed config -> " .. newName)
+    return newName
+end
+
+function ConfigMgr.Duplicate(id, rawCopyName)
+    local srcEntry = ConfigMgr.FindById(id)
+    if not srcEntry then
+        Notify("Source config not found.")
+        return nil
+    end
+    local copyName = ConfigMgr.SanitizeName(rawCopyName)
+    if not copyName then
+        Notify("Config name cannot be empty.")
+        return nil
+    end
+    if ConfigMgr.FindByName(copyName) then
+        Notify("Config '" .. copyName .. "' already exists.")
+        return nil
+    end
+    local raw = GetResourceKvpString(ConfigMgr.DATA_PREFIX .. id)
+    if not raw or raw == "" then
+        Notify("Source config data is empty.")
+        return nil
+    end
+    local ok, decoded = pcall(json.decode, raw)
+    if not ok or type(decoded) ~= "table" then
+        Notify("Could not read source config.")
+        return nil
+    end
+    local newId
+    repeat
+        newId = "cfg_" .. tostring(GetGameTimer()) .. "_" .. tostring(math.random(1000, 9999))
+    until not ConfigMgr.FindById(newId)
+    decoded.name = copyName
+    decoded.updatedAt = ConfigMgr.NowTimestamp()
+    SetResourceKvp(ConfigMgr.DATA_PREFIX .. newId, json.encode(decoded))
+    local list = ConfigMgr.ReadIndex()
+    local newEntry = { id = newId, name = copyName, updatedAt = decoded.updatedAt }
+    list[#list + 1] = newEntry
+    ConfigMgr.WriteIndex(list)
+    Notify("Duplicated '" .. srcEntry.name .. "' -> " .. copyName)
+    return newEntry
+end
+
+function ConfigMgr.SetAutoLoad(idOrNil)
+    if idOrNil and idOrNil ~= "" then
+        local entry = ConfigMgr.FindById(idOrNil)
+        if not entry then
+            Notify("Config not found.")
+            return false
+        end
+        State.autoLoadConfigId = entry.id
+        State.autoLoadConfigName = entry.name
+        SetResourceKvp(ConfigMgr.AUTOLOAD_KEY, entry.id)
+        Notify("Auto-Load ON: " .. entry.name)
+    else
+        State.autoLoadConfigId = nil
+        State.autoLoadConfigName = nil
+        SetResourceKvp(ConfigMgr.AUTOLOAD_KEY, "")
+        Notify("Auto-Load disabled.")
+    end
+    return true
+end
+
+function ConfigMgr.Delete(id)
+    local list = ConfigMgr.ReadIndex()
+    local removedName = nil
+    for i, e in ipairs(list) do
+        if e.id == id then
+            removedName = e.name
+            table.remove(list, i)
+            break
+        end
+    end
+    if not removedName then return false end
+    ConfigMgr.WriteIndex(list)
+    ConfigMgr.DeleteKvpKey(ConfigMgr.DATA_PREFIX .. id)
+    if State.activeConfigId == id then
+        State.activeConfigId = nil
+        State.activeConfigName = nil
+        SetResourceKvp(ConfigMgr.ACTIVE_KEY, "")
+    end
+    if State.autoLoadConfigId == id then
+        State.autoLoadConfigId = nil
+        State.autoLoadConfigName = nil
+        SetResourceKvp(ConfigMgr.AUTOLOAD_KEY, "")
+    end
+    if Runtime.selectedConfigId == id then
+        Runtime.selectedConfigId = nil
+    end
+    Notify("Deleted config: " .. removedName)
+    return true
+end
+
+function ConfigMgr.ResetAll()
+    Menu.accentIndex = 1
+    Menu.accent = { r = 245, g = 185, b = 45 }
+    Menu.keybindIndex = 1
+    Menu.posX = 0.022
+    Menu.posY = 0.06
+    Menu.watermark = true
+    Menu.sounds = true
+    State.noclip = false
+    State.freecam = false
+    State.flyMode = false
+    State.blackholeActive = false
+    for _, k in ipairs(ConfigStateFields) do
+        State[k] = DefaultStateBaseline[k]
+    end
+    State.showKeybindsHud = false
+    for k, _ in pairs(State.binds) do State.binds[k] = -1 end
+    State.binds.damagerFire = 38
+    State.customBinds = {}
+    State.activeConfigId = nil
+    State.activeConfigName = nil
+    SetResourceKvp(ConfigMgr.ACTIVE_KEY, "")
+    if ResetFpsSettings then pcall(ResetFpsSettings) end
+    if ApplyLoadedConfigEffects then
+        Runtime.configsLoadedHooksPending = false
+        pcall(ApplyLoadedConfigEffects)
+    end
+    SaveConfig(true)
+    Notify("Reset all features & defaults.")
+end
+
+SaveConfig = function(silent)
     SetResourceKvpInt("asci_accent_idx", Menu.accentIndex)
     SetResourceKvpInt("asci_keybind_idx", Menu.keybindIndex)
     SetResourceKvpFloat("asci_pos_x", Menu.posX)
     SetResourceKvpFloat("asci_pos_y", Menu.posY)
     SetResourceKvpInt("asci_watermark", Menu.watermark and 1 or 0)
+    SetResourceKvpInt("asci_sounds", Menu.sounds and 1 or 0)
     SetResourceKvpInt("asci_show_binds_hud", State.showKeybindsHud and 1 or 0)
     SetResourceKvp("asci_feature_binds", json.encode(State.binds))
     SetResourceKvp("asci_custom_binds", json.encode(State.customBinds))
@@ -1793,7 +2311,9 @@ local function SaveConfig()
         fpsNoWeatherFx = State.fpsNoWeatherFx == true,
         fpsAutoClearFx = State.fpsAutoClearFx == true,
     }))
-    Notify("Config & keybinds saved.")
+    if not silent then
+        Notify("Global quick config & binds saved.")
+    end
 end
 
 local function LoadConfig()
@@ -1806,11 +2326,13 @@ local function LoadConfig()
     local ki = GetResourceKvpInt("asci_keybind_idx")
     if ki and ki >= 1 and ki <= #Keybinds then Menu.keybindIndex = ki end
     local px = GetResourceKvpFloat("asci_pos_x")
-    if px and px > 0.0 then Menu.posX = px end
+    if px and px > 0.0 then Menu.posX = ConfigMgr.ClampNum(px, 0.01, 0.72) end
     local py = GetResourceKvpFloat("asci_pos_y")
-    if py and py > 0.0 then Menu.posY = py end
+    if py and py > 0.0 then Menu.posY = ConfigMgr.ClampNum(py, 0.02, 0.55) end
     local wm = GetResourceKvpInt("asci_watermark")
     if wm == 0 or wm == 1 then Menu.watermark = (wm == 1) end
+    local snd = GetResourceKvpInt("asci_sounds")
+    if snd == 0 or snd == 1 then Menu.sounds = (snd == 1) end
     local bhud = GetResourceKvpInt("asci_show_binds_hud")
     if bhud == 0 or bhud == 1 then State.showKeybindsHud = (bhud == 1) end
     local rawBinds = GetResourceKvpString("asci_feature_binds")
@@ -1841,16 +2363,29 @@ local function LoadConfig()
         if ok and type(decoded) == "table" then
             if type(decoded.fpsBoostLod) == "boolean" then State.fpsBoostLod = decoded.fpsBoostLod end
             if type(decoded.fpsLodScale) == "number" then
-                State.fpsLodScale = math.max(0.25, math.min(1.0, decoded.fpsLodScale))
+                State.fpsLodScale = ConfigMgr.ClampNum(decoded.fpsLodScale, 0.25, 1.0)
             end
             if type(decoded.fpsNoShadows) == "boolean" then State.fpsNoShadows = decoded.fpsNoShadows end
             if type(decoded.fpsNoDecals) == "boolean" then State.fpsNoDecals = decoded.fpsNoDecals end
             if type(decoded.fpsReduceTraffic) == "boolean" then State.fpsReduceTraffic = decoded.fpsReduceTraffic end
             if type(decoded.fpsDensityMult) == "number" then
-                State.fpsDensityMult = math.max(0.0, math.min(1.0, decoded.fpsDensityMult))
+                State.fpsDensityMult = ConfigMgr.ClampNum(decoded.fpsDensityMult, 0.0, 1.0)
             end
             if type(decoded.fpsNoWeatherFx) == "boolean" then State.fpsNoWeatherFx = decoded.fpsNoWeatherFx end
             if type(decoded.fpsAutoClearFx) == "boolean" then State.fpsAutoClearFx = decoded.fpsAutoClearFx end
+        end
+    end
+
+    ConfigMgr.ReadIndex(true)
+    local autoId = GetResourceKvpString(ConfigMgr.AUTOLOAD_KEY)
+    if autoId and autoId ~= "" then
+        local autoEntry = ConfigMgr.FindById(autoId)
+        if autoEntry then
+            State.autoLoadConfigId = autoEntry.id
+            State.autoLoadConfigName = autoEntry.name
+            ConfigMgr.Load(autoEntry.id, true)
+        else
+            SetResourceKvp(ConfigMgr.AUTOLOAD_KEY, "")
         end
     end
 end
@@ -2232,7 +2767,7 @@ local function ApplyShadowBoost(disable)
     end
 end
 
-local function ResetFpsSettings()
+ResetFpsSettings = function()
     State.fpsBoostLod = false
     State.fpsLodScale = 0.45
     State.fpsNoShadows = false
@@ -2243,6 +2778,46 @@ local function ResetFpsSettings()
     State.fpsAutoClearFx = false
     ApplyShadowBoost(false)
     pcall(SetRainLevel, -1.0)
+end
+
+ApplyLoadedConfigEffects = function()
+    local ped = PlayerPedId()
+    local pid = PlayerId()
+    if ped and ped ~= 0 and DoesEntityExist(ped) then
+        pcall(SetPedMaxHealth, ped, math.floor(State.maxHealthVal or 200))
+        pcall(SetEntityVisible, ped, not State.invisible, false)
+        pcall(SetPedConfigFlag, ped, 223, State.tinyPed == true)
+        pcall(SetPedCanRagdoll, ped, not (State.noRagdoll or State.antiRagdoll))
+        pcall(SetRunSprintMultiplierForPlayer, pid, State.fastRun and (State.runMultiplier or 1.49) or 1.0)
+        pcall(SetSwimMultiplierForPlayer, pid, State.fastSwim and 1.49 or 1.0)
+        if IsPedInAnyVehicle(ped, false) then
+            local veh = GetVehiclePedIsIn(ped, false)
+            if veh and veh ~= 0 and DoesEntityExist(veh) and GetPedInVehicleSeat(veh, -1) == ped then
+                pcall(SetVehicleReduceGrip, veh, State.driftMode == true)
+                pcall(SetVehicleGravity, veh, not State.noGravityVeh)
+                pcall(SetEntityVisible, veh, not State.invisibleVeh, false)
+                pcall(SetVehicleWindowTint, veh, math.floor(State.windowTintIndex or 1))
+            end
+        end
+    end
+    pcall(SetNightvision, State.nightVision == true)
+    pcall(SetSeethrough, State.thermalVision == true)
+    if State.clearVision then pcall(ClearTimecycleModifier) end
+    pcall(SetBigmapActive, State.largeMinimap == true, false)
+    pcall(SetArtificialLightsState, State.blackout == true)
+    pcall(SetArtificialLightsStateAffectsVehicles, not State.blackout)
+    if State.lockTime then
+        pcall(NetworkOverrideClockTime, math.floor(State.timeHour or 12), 0, 0)
+    end
+    local wName = WeatherList[State.weatherIndex]
+    if wName then
+        pcall(SetWeatherTypeNowPersist, wName)
+        pcall(SetWeatherTypePersist, wName)
+        pcall(SetWeatherTypeNow, wName)
+    end
+    ApplyShadowBoost(State.fpsNoShadows == true)
+    if not State.fpsNoWeatherFx then pcall(SetRainLevel, -1.0) end
+    ApplyGrandBypass(State.grandAcBypass == true)
 end
 
 local function TickPerformance(ped)
@@ -2644,7 +3219,7 @@ local function BuildSearchCatalog()
         "self_health", "self_movement", "self_wardrobe", "self_peds", "self_emotes", "self_walkstyles",
         "veh_yours", "veh_tuning", "weapon_general", "weapon_visuals", "weapon_play",
         "damager_main", "damager_visuals", "visuals_esp", "visuals_customize", "visuals_world",
-        "protections", "grand_bypass", "grand_tools", "fivem", "settings_fps", "settings_binds", "settings_teleports"
+        "protections", "grand_bypass", "grand_tools", "fivem", "settings_fps", "settings_binds", "settings_configs", "settings_teleports"
     }
     for _, pid in ipairs(pages) do
         for _, item in ipairs(GetItemsForPage(pid)) do
@@ -3751,21 +4326,87 @@ GetItemsForPage = function(page)
         return items
 
     elseif page == "settings_configs" then
+        local cfgList = ConfigMgr.ReadIndex()
+        local activeEntry = State.activeConfigId and ConfigMgr.FindById(State.activeConfigId) or nil
+        local autoEntry = State.autoLoadConfigId and ConfigMgr.FindById(State.autoLoadConfigId) or nil
+        local statusHdr = string.format(
+            "Active: %s | Auto-Load: %s",
+            activeEntry and activeEntry.name or "Global / Quick",
+            autoEntry and autoEntry.name or "Off"
+        )
+        local items = {
+            { type = "divider", label = statusHdr },
+            { label = "Create New Config...", type = "action", desc = "Enter a name and save all toggles, sliders, binds, theme & FPS", onSelect = function()
+                local raw = KeyboardInput("New Config Name (max 24 chars)", ConfigMgr.NextDefaultName(), 24)
+                if raw ~= nil then
+                    local created = ConfigMgr.Create(raw)
+                    if created then Runtime.selectedConfigId = created.id end
+                end
+            end },
+        }
+        if activeEntry then
+            table.insert(items, {
+                label = "Save Active: " .. activeEntry.name,
+                type = "action",
+                desc = "Overwrite active named config with current settings",
+                onSelect = function() ConfigMgr.Overwrite(activeEntry.id) end,
+            })
+        end
+        table.insert(items, { label = "Save Global Quick Config (KVP)", type = "action", desc = "Save theme, keybinds, FPS & HUD locally", onSelect = SaveConfig })
+        table.insert(items, { label = "Reset All Features & Default Config", type = "action", warn = true, desc = "Restore default gold theme, F5 key, binds & reset all features", onSelect = ConfigMgr.ResetAll })
+        table.insert(items, { type = "divider", label = string.format("Saved Configs (%d)", #cfgList) })
+        if #cfgList == 0 then
+            table.insert(items, { label = "No saved configs yet", type = "action", desc = "Select 'Create New Config...' above to create one" })
+        else
+            for _, cfg in ipairs(cfgList) do
+                local tags = ""
+                if State.activeConfigId == cfg.id then tags = tags .. " [Active]" end
+                if State.autoLoadConfigId == cfg.id then tags = tags .. " [Auto]" end
+                table.insert(items, {
+                    label = cfg.name .. tags,
+                    type = "submenu",
+                    desc = string.format("Updated %s | Enter: Load, Save, Auto-Load, Rename, Duplicate, Delete", cfg.updatedAt or "saved"),
+                    onSelect = function()
+                        Runtime.selectedConfigId = cfg.id
+                        PushMenu("settings_config_detail", "CONFIG > " .. string.upper(cfg.name))
+                    end,
+                })
+            end
+        end
+        return items
+
+    elseif page == "settings_config_detail" then
+        local cfg = Runtime.selectedConfigId and ConfigMgr.FindById(Runtime.selectedConfigId) or nil
+        if not cfg then
+            return { { label = "Config not found", type = "action", desc = "Return to config list", onSelect = PopMenu } }
+        end
+        Runtime.configAutoToggle = (State.autoLoadConfigId == cfg.id)
+        local stLabel = (State.activeConfigId == cfg.id) and "Active" or "Ready"
         return {
-            { label = "Save Config (KVP)", type = "action", desc = "Save theme, keybinds & position locally", onSelect = SaveConfig },
-            { label = "Reset Default Config", type = "action", desc = "Restore default gold theme, F5 menu key & binds", onSelect = function()
-                Menu.accentIndex = 1
-                Menu.accent = { r = 245, g = 185, b = 45 }
-                Menu.keybindIndex = 1
-                Menu.posX = 0.022
-                Menu.posY = 0.06
-                Menu.watermark = true
-                State.showKeybindsHud = false
-                for k, _ in pairs(State.binds) do State.binds[k] = -1 end
-                State.binds.damagerFire = 38
-                State.customBinds = {}
-                ResetFpsSettings()
-                SaveConfig()
+            { type = "divider", label = string.format("%s (%s | %s)", cfg.name, stLabel, cfg.updatedAt or "saved") },
+            { label = "Load Config", type = "action", desc = "Apply saved toggles, sliders, keybinds, theme & FPS settings", onSelect = function()
+                ConfigMgr.Load(cfg.id, false)
+            end },
+            { label = "Overwrite With Current Settings", type = "action", desc = "Update '" .. cfg.name .. "' with your current setup", onSelect = function()
+                ConfigMgr.Overwrite(cfg.id)
+            end },
+            { label = "Auto-Load On Inject", type = "toggle", key = "configAutoToggle", targetTable = Runtime, desc = "Automatically load this config when PHANTOM starts", onToggle = function(v)
+                ConfigMgr.SetAutoLoad(v and cfg.id or nil)
+            end },
+            { label = "Rename Config...", type = "action", desc = "Rename this config profile", onSelect = function()
+                local raw = KeyboardInput("Rename Config (max 24 chars)", cfg.name, 24)
+                if raw ~= nil then
+                    local updated = ConfigMgr.Rename(cfg.id, raw)
+                    if updated then Menu.subtitle = "CONFIG > " .. string.upper(updated) end
+                end
+            end },
+            { label = "Duplicate Config...", type = "action", desc = "Save a copy of this config under a new name", onSelect = function()
+                local raw = KeyboardInput("Duplicate Config As (max 24 chars)", ConfigMgr.NextCopyName(cfg.name), 24)
+                if raw ~= nil then ConfigMgr.Duplicate(cfg.id, raw) end
+            end },
+            { type = "divider", label = "Manage" },
+            { label = "Delete Config", type = "action", warn = true, desc = "Permanently delete '" .. cfg.name .. "' from KVP", onSelect = function()
+                if ConfigMgr.Delete(cfg.id) then PopMenu() end
             end },
         }
 
@@ -5475,6 +6116,10 @@ CreateThread(function()
 end)
 
 CreateThread(function()
+    if Runtime.configsLoadedHooksPending and ApplyLoadedConfigEffects then
+        Runtime.configsLoadedHooksPending = false
+        pcall(ApplyLoadedConfigEffects)
+    end
     while Running do
         Wait(0)
         local ped = PlayerPedId()
