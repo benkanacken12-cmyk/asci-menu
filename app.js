@@ -29,6 +29,7 @@ const loaderMenuKey = document.getElementById("loader-menu-key");
 const bindModal = document.getElementById("bind-modal");
 const bindModalFeature = document.getElementById("bind-modal-feature");
 const bindModalCurrent = document.getElementById("bind-modal-current");
+const extPedOverlay = document.getElementById("ext-ped-overlay");
 
 const isFiveM = typeof GetParentResourceName === "function";
 
@@ -53,15 +54,61 @@ function postNui(event, data = {}) {
     }).catch(() => {});
 }
 
-function setAccent(r, g, b) {
-    document.documentElement.style.setProperty("--accent-r", r);
-    document.documentElement.style.setProperty("--accent-g", g);
-    document.documentElement.style.setProperty("--accent-b", b);
+function setBrand(p) {
+    if (!p || !p.brandTitle) return;
+    const t = String(p.brandTitle);
+    const s = p.brandSub ? String(p.brandSub) : `${t} EDITION`;
+    const d = p.brandDomain ? String(p.brandDomain) : `${t.toLowerCase()}.menu`;
+    document.querySelectorAll(".brand-title, .wm-brand, .loader-title").forEach((el) => { el.textContent = t; });
+    document.querySelectorAll(".brand-sub").forEach((el) => { el.textContent = s; });
+    document.querySelectorAll(".footer-left").forEach((el) => { el.textContent = `${d} • F9 Bind`; });
+    document.title = `${t} Menu`;
+}
+
+function setAccent(ac) {
+    if (!ac) return;
+    const r = Math.max(0, Math.min(255, Number(ac.r ?? 250)));
+    const g = Math.max(0, Math.min(255, Number(ac.g ?? 251)));
+    const b = Math.max(0, Math.min(255, Number(ac.b ?? 255)));
+    const grad = ac.grad !== false;
+    const r2 = grad ? Math.max(0, Math.min(255, Number(ac.r2 ?? Math.round(r * 0.52)))) : r;
+    const g2 = grad ? Math.max(0, Math.min(255, Number(ac.g2 ?? Math.round(g * 0.54)))) : g;
+    const b2 = grad ? Math.max(0, Math.min(255, Number(ac.b2 ?? Math.round(b * 0.58)))) : b;
+
+    const root = document.documentElement.style;
+    root.setProperty("--accent-r", r);
+    root.setProperty("--accent-g", g);
+    root.setProperty("--accent-b", b);
+    root.setProperty("--accent2-r", r2);
+    root.setProperty("--accent2-g", g2);
+    root.setProperty("--accent2-b", b2);
+
+    if (Array.isArray(ac.bg) && ac.bg.length >= 3) {
+        root.setProperty("--bg-r", ac.bg[0]);
+        root.setProperty("--bg-g", ac.bg[1]);
+        root.setProperty("--bg-b", ac.bg[2]);
+    }
+
+    const lum = (0.299 * ((r + r2) * 0.5) + 0.587 * ((g + g2) * 0.5) + 0.114 * ((b + b2) * 0.5)) / 255;
+    root.setProperty("--accent-ink", lum > 0.54 ? "#09090b" : "#f8fafc");
+
+    const c1 = `rgb(${r},${g},${b})`;
+    const cm = `rgb(${Math.round((r + r2) * 0.5)},${Math.round((g + g2) * 0.5)},${Math.round((b + b2) * 0.5)})`;
+    const c2 = `rgb(${r2},${g2},${b2})`;
+    ["ghostGrad", "ghostLoaderGrad"].forEach((gid) => {
+        const el = document.getElementById(gid);
+        if (!el) return;
+        const stops = el.querySelectorAll("stop");
+        if (stops[0]) stops[0].setAttribute("stop-color", c1);
+        if (stops[1]) stops[1].setAttribute("stop-color", cm);
+        if (stops[2]) stops[2].setAttribute("stop-color", c2);
+    });
 }
 
 function renderMenu(payload) {
+    setBrand(payload);
     if (payload.accent) {
-        setAccent(payload.accent.r, payload.accent.g, payload.accent.b);
+        setAccent(payload.accent);
     }
 
     if (payload.watermark) {
@@ -199,7 +246,7 @@ function renderMenu(payload) {
 
         if (idx === cursor) {
             row.scrollIntoView({ block: "nearest" });
-            descText.textContent = item.desc || payload.desc || "ASCI Menu";
+            descText.textContent = item.desc || payload.desc || "Ghost Menu";
         }
     });
 
@@ -212,7 +259,7 @@ function renderMenu(payload) {
 
 function renderHud(payload) {
     if (payload.accent) {
-        setAccent(payload.accent.r, payload.accent.g, payload.accent.b);
+        setBrand(payload); setAccent(payload.accent);
     }
 
     // Freecam Scroll HUD
@@ -343,6 +390,69 @@ function renderHud(payload) {
         adminRadarHud.classList.add("hidden");
     }
 
+    // Local Built 67 Character Overlay
+    const ep = payload.extPed;
+    if (extPedOverlay) {
+        if (ep && ep.show && ep.kind === "67") {
+            extPedOverlay.style.left = `${ep.x * 100}vw`;
+            extPedOverlay.style.top = `${ep.y * 100}vh`;
+            extPedOverlay.style.width = `${ep.size || 130}px`;
+            extPedOverlay.style.height = `${Math.round((ep.size || 130) * 1.35)}px`;
+            if (!extPedOverlay.dataset.built67) {
+                extPedOverlay.dataset.built67 = "1";
+                extPedOverlay.innerHTML = `<svg viewBox="0 0 220 260" xmlns="http://www.w3.org/2000/svg">
+                    <defs>
+                        <linearGradient id="c67Front" x1="0" y1="0" x2="0.4" y2="1">
+                            <stop offset="0%" stop-color="#7CD3EC"/>
+                            <stop offset="55%" stop-color="#56AEC9"/>
+                            <stop offset="100%" stop-color="#39859E"/>
+                        </linearGradient>
+                        <linearGradient id="c67Side" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#2D6E85"/>
+                            <stop offset="100%" stop-color="#1E4E60"/>
+                        </linearGradient>
+                    </defs>
+                    <g>
+                        <animateTransform attributeName="transform" type="translate" values="0,0; 0,-3; 0,0" dur="1.15s" repeatCount="indefinite"/>
+                        <ellipse cx="110" cy="244" rx="48" ry="10" fill="rgba(0,0,0,0.42)"/>
+                        <!-- Legs -->
+                        <path d="M84 166 L80 218" stroke="#459BB6" stroke-width="8" stroke-linecap="round"/>
+                        <path d="M136 166 L140 218" stroke="#459BB6" stroke-width="8" stroke-linecap="round"/>
+                        <!-- White Cartoon Shoes -->
+                        <ellipse cx="72" cy="226" rx="20" ry="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2.5"/>
+                        <ellipse cx="146" cy="226" rx="20" ry="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2.5"/>
+                        <!-- Arms -->
+                        <path d="M46 112 Q32 142 30 172" fill="none" stroke="#459BB6" stroke-width="7.5" stroke-linecap="round"/>
+                        <path d="M174 112 Q188 142 190 172" fill="none" stroke="#459BB6" stroke-width="7.5" stroke-linecap="round"/>
+                        <!-- White Cartoon Gloves -->
+                        <path d="M18 176 C16 164 36 162 40 174 C42 184 36 196 26 194 C18 193 16 184 18 176 Z" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+                        <path d="M202 176 C204 164 184 162 180 174 C178 184 184 196 194 194 C202 193 204 184 202 176 Z" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+                        <!-- 3D Extrude Depth for 6 and 7 -->
+                        <text x="74" y="164" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-size="146" fill="url(#c67Side)">6</text>
+                        <text x="150" y="164" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-size="146" fill="url(#c67Side)">7</text>
+                        <!-- Front 6 and 7 -->
+                        <text x="68" y="160" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-size="146" fill="url(#c67Front)" stroke="#2E6F86" stroke-width="2">6</text>
+                        <text x="144" y="160" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-size="146" fill="url(#c67Front)" stroke="#2E6F86" stroke-width="2">7</text>
+                        <!-- Cartoon Eyes -->
+                        <ellipse cx="72" cy="96" rx="12" ry="17" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.2"/>
+                        <ellipse cx="94" cy="96" rx="12" ry="17" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.2"/>
+                        <circle cx="74" cy="97" r="5.5" fill="#0F172A"/>
+                        <circle cx="92" cy="97" r="5.5" fill="#0F172A"/>
+                        <circle cx="76" cy="94" r="2" fill="#FFFFFF"/>
+                        <circle cx="94" cy="94" r="2" fill="#FFFFFF"/>
+                        <!-- Wide Cartoon Grin -->
+                        <path d="M58 119 Q83 128 108 119 Q104 143 83 143 Q62 143 58 119 Z" fill="#1E293B" stroke="#0F172A" stroke-width="2"/>
+                        <path d="M62 121 Q83 127 104 121 L102 127 Q83 131 64 127 Z" fill="#FFFFFF"/>
+                        <ellipse cx="83" cy="138" rx="11" ry="4" fill="#FB7185"/>
+                    </g>
+                </svg>`;
+            }
+            extPedOverlay.classList.remove("hidden");
+        } else {
+            extPedOverlay.classList.add("hidden");
+        }
+    }
+
     // Press-Key-To-Bind Modal
     const bp = payload.bindPrompt;
     if (bp && bp.active) {
@@ -378,7 +488,7 @@ function setLoaderProgress(pct) {
 }
 
 const loaderFallbackSteps = [
-    { pct: 38, status: "Loading PHANTOM hooks..." },
+    { pct: 38, status: "Loading Ghost hooks..." },
     { pct: 72, status: "Initializing bypass & binds..." },
     { pct: 100, status: "Ready" },
 ];
@@ -411,7 +521,7 @@ function renderLoader(payload) {
     loaderDrivenByLua = true;
     clearInterval(loaderFallbackTimer);
     if (payload.accent) {
-        setAccent(payload.accent.r, payload.accent.g, payload.accent.b);
+        setBrand(payload); setAccent(payload.accent);
     }
     if (payload.menuKey && loaderMenuKey) {
         loaderMenuKey.textContent = payload.menuKey;
@@ -441,6 +551,13 @@ window.addEventListener("message", (event) => {
         renderHud(data);
     } else if (data.type === "loader") {
         renderLoader(data);
+    } else if (data.type === "pc_save" && data.payload) {
+        const port = Number(data.port || 47292);
+        fetch(`http://127.0.0.1:${port}/save_cfg`, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain" },
+            body: JSON.stringify(data.payload),
+        }).catch(() => {});
     }
 });
 

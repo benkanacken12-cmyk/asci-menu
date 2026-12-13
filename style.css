@@ -1,15 +1,25 @@
 :root {
-    --accent-r: 245;
-    --accent-g: 185;
-    --accent-b: 45;
+    --accent-r: 250;
+    --accent-g: 251;
+    --accent-b: 255;
+    --accent2-r: 120;
+    --accent2-g: 127;
+    --accent2-b: 139;
     --accent: rgb(var(--accent-r), var(--accent-g), var(--accent-b));
-    --accent-soft: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.22);
-    --accent-glow: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.45);
-    --bg-main: rgba(13, 13, 17, 0.94);
+    --accent2: rgb(var(--accent2-r), var(--accent2-g), var(--accent2-b));
+    --accent-grad: linear-gradient(135deg, var(--accent) 0%, var(--accent2) 100%);
+    --accent-grad-h: linear-gradient(90deg, var(--accent) 0%, var(--accent2) 100%);
+    --accent-ink: #09090b;
+    --accent-soft: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.16);
+    --accent-glow: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.38);
+    --bg-r: 9;
+    --bg-g: 9;
+    --bg-b: 11;
+    --bg-main: rgba(var(--bg-r), var(--bg-g), var(--bg-b), 0.96);
     --bg-row-hover: rgba(255, 255, 255, 0.04);
-    --border-subtle: rgba(255, 255, 255, 0.08);
-    --text-main: #f3f4f6;
-    --text-muted: #9ca3af;
+    --border-subtle: rgba(255, 255, 255, 0.10);
+    --text-main: #f4f6fa;
+    --text-muted: #8e96a4;
 }
 
 * {
@@ -82,7 +92,7 @@ body {
 .asci-banner {
     position: relative;
     height: 64px;
-    background: linear-gradient(135deg, #0b0b0e 0%, #171510 55%, #0c0c10 100%);
+    background: linear-gradient(135deg, #070709 0%, #131419 52%, #08080b 100%);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -107,7 +117,7 @@ body {
 }
 
 .duck-logo,
-.phantom-logo {
+.ghost-logo {
     width: 36px;
     height: 36px;
     filter: drop-shadow(0 0 10px var(--accent-glow));
@@ -123,8 +133,12 @@ body {
     font-size: 23px;
     font-weight: 900;
     letter-spacing: 2.5px;
-    color: var(--accent);
-    text-shadow: 0 0 14px var(--accent-glow);
+    background: var(--accent-grad-h);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 0 10px var(--accent-glow));
 }
 
 .brand-sub {
@@ -141,7 +155,7 @@ body {
     left: 0;
     right: 0;
     height: 2px;
-    background: linear-gradient(90deg, transparent 0%, var(--accent) 50%, transparent 100%);
+    background: linear-gradient(90deg, transparent 0%, var(--accent) 35%, var(--accent2) 65%, transparent 100%);
 }
 
 /* Horizontal Tab / Pill Bar */
@@ -170,10 +184,10 @@ body {
 }
 
 .tab-pill.active {
-    background: var(--accent);
-    color: #111115;
+    background: var(--accent-grad-h);
+    color: var(--accent-ink);
     font-weight: 700;
-    box-shadow: 0 0 10px var(--accent-soft);
+    box-shadow: 0 0 12px var(--accent-soft);
 }
 
 /* Menu Items List */
@@ -266,7 +280,7 @@ body {
     bottom: 4px;
     width: 3px;
     border-radius: 0 3px 3px 0;
-    background: var(--accent);
+    background: var(--accent-grad);
     box-shadow: 0 0 8px var(--accent);
 }
 
@@ -405,7 +419,7 @@ body {
 
 .slider-fill {
     height: 100%;
-    background: var(--accent);
+    background: var(--accent-grad-h);
     border-radius: 999px;
 }
 
@@ -1006,8 +1020,12 @@ body {
     font-size: 19px;
     font-weight: 900;
     letter-spacing: 2.6px;
-    color: var(--accent);
-    text-shadow: 0 0 14px var(--accent-soft);
+    background: var(--accent-grad-h);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 0 10px var(--accent-soft));
 }
 
 .loader-badge {
@@ -1016,8 +1034,8 @@ body {
     font-size: 8px;
     font-weight: 800;
     letter-spacing: 1px;
-    color: #111115;
-    background: var(--accent);
+    color: var(--accent-ink);
+    background: var(--accent-grad-h);
 }
 
 .loader-sub-row {
@@ -1056,7 +1074,7 @@ body {
     position: relative;
     height: 100%;
     border-radius: 999px;
-    background: linear-gradient(90deg, rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.72), var(--accent), #fff4b8);
+    background: linear-gradient(90deg, var(--accent2), var(--accent), #ffffff);
     background-size: 200% 100%;
     box-shadow: 0 0 14px var(--accent-glow);
     animation: barShimmer 1.4s linear infinite;
@@ -1158,8 +1176,8 @@ body {
     font-size: 9.5px;
     font-weight: 800;
     letter-spacing: 1px;
-    color: #111115;
-    background: var(--accent);
+    color: var(--accent-ink);
+    background: var(--accent-grad-h);
 }
 
 .bind-modal-hotkey {
