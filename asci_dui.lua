@@ -173,6 +173,7 @@ local State = {
     selectedPlayer = nil,
     spectatingPlayer = nil,
     playerTargetSnapline = true,
+    killAllMode = 1,
 
     -- Vehicle
     spawnInVehicle = true,
@@ -346,6 +347,7 @@ local State = {
 --==============================================================================
 
 local ReviveModes = { "Native", "Hospital", "Instant" }
+local KillAllModes = { "Taser", "Takedown" }
 local FreecamModes = {
     "Black Hole (1ms TP)",
     "Black Hole -> Boom",
@@ -3702,89 +3704,90 @@ GetItemsForPage = function(page)
                 local pt = hit and hitCoords or GetEntityCoords(PlayerPedId())
                 TriggerBlackHole(pt, nil, true)
             end },
-            { label = "Silent Taser Kill All", type = "action", warn = true, desc = "Fire lethal StunGun skull hits at all active players", onSelect = function()
-                local me = PlayerPedId()
-                CreateThread(function()
-                    for _, pid in ipairs(GetActivePlayersList()) do
-                        if pid ~= PlayerId() then
-                            local tp = GetPlayerPed(pid)
-                            if DoesEntityExist(tp) and not IsEntityDead(tp) then
-                                FireDamagerAtPed(tp, nil, me, State.damagerDamage)
-                                Wait(40)
-                            end
+            { label = "Kill All", type = "choice", key = "killAllMode", options = KillAllModes, warn = true, desc = "Left/Right: Taser or Takedown | Enter: Kill all players", onSelect = function()
+                if State.killAllMode == 2 then
+                    if Runtime.takedownAllBusy then
+                        Notify("Takedown All already in progress.")
+                        return
+                    end
+                    Runtime.takedownAllBusy = true
+                    CreateThread(function()
+                        local me = PlayerPedId()
+                        local pidSelf = PlayerId()
+                        local unarmedHash = GetHashKey("WEAPON_UNARMED")
+                        local origPos = GetEntityCoords(me)
+                        local origHead = GetEntityHeading(me)
+                        local wasFrozen = State.freecam or State.noclip
+                        local animDict, animName = "melee@unarmed@streamed_stealth", "stealth_kill_a"
+                        local animOk = RequestAnimDictSync(animDict)
+                        if not animOk then
+                            animDict, animName = "melee@unarmed@streamed_core", "heavy_punch_a"
+                            animOk = RequestAnimDictSync(animDict)
                         end
-                    end
-                    Notify("Taser Damager volley sent to all players.")
-                end)
-            end },
-            { label = "Takedown All (1-Hit)", type = "action", warn = true, desc = "TP behind every player in stealth and deliver a 1-hit back-of-head punch (no taser)", onSelect = function()
-                if Runtime.takedownAllBusy then
-                    Notify("Takedown All already in progress.")
-                    return
-                end
-                Runtime.takedownAllBusy = true
-                CreateThread(function()
-                    local me = PlayerPedId()
-                    local pidSelf = PlayerId()
-                    local unarmedHash = GetHashKey("WEAPON_UNARMED")
-                    local origPos = GetEntityCoords(me)
-                    local origHead = GetEntityHeading(me)
-                    local wasFrozen = State.freecam or State.noclip
-                    local animDict, animName = "melee@unarmed@streamed_stealth", "stealth_kill_a"
-                    local animOk = RequestAnimDictSync(animDict)
-                    if not animOk then
-                        animDict, animName = "melee@unarmed@streamed_core", "heavy_punch_a"
-                        animOk = RequestAnimDictSync(animDict)
-                    end
-                    pcall(SetPlayerMeleeWeaponDamageModifier, pidSelf, 100.0)
-                    local hits = 0
-                    for _, pid in ipairs(GetActivePlayersList()) do
-                        if not Running then break end
-                        if pid ~= pidSelf then
-                            local tp = GetPlayerPed(pid)
-                            if DoesEntityExist(tp) and not IsEntityDead(tp) then
-                                local behind = GetOffsetFromEntityInWorldCoords(tp, 0.0, -0.78, 0.0)
-                                local tHead = GetEntityHeading(tp)
-                                SyncGrandPositionAc()
-                                FreezeEntityPosition(me, false)
-                                SetCurrentPedWeapon(me, unarmedHash, true)
-                                pcall(SetPedStealthMovement, me, true, "DEFAULT_ACTION")
-                                SetEntityCoordsNoOffset(me, behind.x, behind.y, behind.z, false, false, false)
-                                SetEntityHeading(me, tHead)
-                                if type(TaskPutPedDirectlyIntoMelee) == "function" then
-                                    pcall(TaskPutPedDirectlyIntoMelee, me, tp, unarmedHash, 0.0, -1.0, 0.0, 0)
-                                end
-                                if animOk then
-                                    TaskPlayAnim(me, animDict, animName, 8.0, -8.0, 380, 48, 0.0, false, false, false)
-                                end
-                                Wait(140)
+                        pcall(SetPlayerMeleeWeaponDamageModifier, pidSelf, 100.0)
+                        local hits = 0
+                        for _, pid in ipairs(GetActivePlayersList()) do
+                            if not Running then break end
+                            if pid ~= pidSelf then
+                                local tp = GetPlayerPed(pid)
                                 if DoesEntityExist(tp) and not IsEntityDead(tp) then
-                                    if type(ApplyDamageToPed) == "function" then
-                                        pcall(ApplyDamageToPed, tp, 5000, false, unarmedHash, me)
+                                    local behind = GetOffsetFromEntityInWorldCoords(tp, 0.0, -0.78, 0.0)
+                                    local tHead = GetEntityHeading(tp)
+                                    SyncGrandPositionAc()
+                                    FreezeEntityPosition(me, false)
+                                    SetCurrentPedWeapon(me, unarmedHash, true)
+                                    pcall(SetPedStealthMovement, me, true, "DEFAULT_ACTION")
+                                    SetEntityCoordsNoOffset(me, behind.x, behind.y, behind.z, false, false, false)
+                                    SetEntityHeading(me, tHead)
+                                    if type(TaskPutPedDirectlyIntoMelee) == "function" then
+                                        pcall(TaskPutPedDirectlyIntoMelee, me, tp, unarmedHash, 0.0, -1.0, 0.0, 0)
                                     end
-                                    if NetworkHasControlOfEntity(tp) then
-                                        pcall(SetEntityHealth, tp, 0)
+                                    if animOk then
+                                        TaskPlayAnim(me, animDict, animName, 8.0, -8.0, 380, 48, 0.0, false, false, false)
                                     end
-                                    hits = hits + 1
-                                elseif DoesEntityExist(tp) then
-                                    hits = hits + 1
+                                    Wait(140)
+                                    if DoesEntityExist(tp) and not IsEntityDead(tp) then
+                                        if type(ApplyDamageToPed) == "function" then
+                                            pcall(ApplyDamageToPed, tp, 5000, false, unarmedHash, me)
+                                        end
+                                        if NetworkHasControlOfEntity(tp) then
+                                            pcall(SetEntityHealth, tp, 0)
+                                        end
+                                        hits = hits + 1
+                                    elseif DoesEntityExist(tp) then
+                                        hits = hits + 1
+                                    end
+                                    Wait(180)
                                 end
-                                Wait(180)
                             end
                         end
-                    end
-                    pcall(SetPedStealthMovement, me, false, "DEFAULT_ACTION")
-                    pcall(SetPlayerMeleeWeaponDamageModifier, pidSelf, 1.0)
-                    ClearPedTasksImmediately(me)
-                    SyncGrandPositionAc()
-                    SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z, false, false, false)
-                    SetEntityHeading(me, origHead)
-                    SetEntityVelocity(me, 0.0, 0.0, 0.0)
-                    if wasFrozen then FreezeEntityPosition(me, true) end
-                    SyncGrandPositionAc()
-                    Runtime.takedownAllBusy = false
-                    Notify(string.format("Takedown All finished (%d players hit).", hits))
-                end)
+                        pcall(SetPedStealthMovement, me, false, "DEFAULT_ACTION")
+                        pcall(SetPlayerMeleeWeaponDamageModifier, pidSelf, 1.0)
+                        ClearPedTasksImmediately(me)
+                        SyncGrandPositionAc()
+                        SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z, false, false, false)
+                        SetEntityHeading(me, origHead)
+                        SetEntityVelocity(me, 0.0, 0.0, 0.0)
+                        if wasFrozen then FreezeEntityPosition(me, true) end
+                        SyncGrandPositionAc()
+                        Runtime.takedownAllBusy = false
+                        Notify(string.format("Takedown All finished (%d players hit).", hits))
+                    end)
+                else
+                    local me = PlayerPedId()
+                    CreateThread(function()
+                        for _, pid in ipairs(GetActivePlayersList()) do
+                            if pid ~= PlayerId() then
+                                local tp = GetPlayerPed(pid)
+                                if DoesEntityExist(tp) and not IsEntityDead(tp) then
+                                    FireDamagerAtPed(tp, nil, me, State.damagerDamage)
+                                    Wait(40)
+                                end
+                            end
+                        end
+                        Notify("Taser Damager volley sent to all players.")
+                    end)
+                end
             end },
             { label = "Explode All Players", type = "action", warn = true, desc = "Trigger explosion at every other player", onSelect = function()
                 for _, pid in ipairs(GetActivePlayersList()) do
