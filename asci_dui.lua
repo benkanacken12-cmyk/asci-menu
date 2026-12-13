@@ -364,6 +364,7 @@ local FreecamModes = {
     "Freeze Car (Hover)",
     "Delete Car",
     "Taser Eject (1 Shot)",
+    "TP All Cars Here",
 }
 local DamagerModes = { "Taser (StunGun)", "Flare Gun" }
 local DamagerBones = { "Head", "Neck", "Chest", "Pelvis" }
@@ -487,6 +488,107 @@ local PedPresets = {
     { label = "Zombie", model = "u_m_y_zombie_01" },
     { label = "Impotent Rage", model = "u_m_y_imporage" },
     { label = "Jesus", model = "u_m_m_jesus_01" },
+}
+
+local PresetCostumes = {
+    {
+        label = "Valet Officer (Image)",
+        desc = "Grey overcoat, white shirt, dark tie, gloves & peaked officer cap",
+        comps = { [1]=0, [3]=19, [4]=24, [5]=0, [6]=10, [7]=21, [8]=31, [9]=0, [10]=0, [11]=142 },
+        tex   = { [3]=0, [4]=1, [6]=0, [7]=2, [8]=0, [11]=1 },
+        props = { [0]={113, 0} },
+    },
+    {
+        label = "Executive Suit",
+        desc = "Tailored black suit, white dress shirt, tie & sunglasses",
+        comps = { [1]=0, [3]=4, [4]=24, [5]=0, [6]=10, [7]=21, [8]=31, [9]=0, [10]=0, [11]=29 },
+        tex   = { [3]=0, [4]=0, [6]=0, [7]=0, [8]=0, [11]=0 },
+        props = { [1]={5, 0} },
+    },
+    {
+        label = "SWAT Tactical",
+        desc = "Full tactical armor, balaclava, riot helmet & combat boots",
+        comps = { [1]=52, [3]=17, [4]=33, [5]=0, [6]=25, [7]=0, [8]=15, [9]=15, [10]=0, [11]=53 },
+        tex   = { [1]=0, [3]=0, [4]=0, [6]=0, [9]=0, [11]=0 },
+        props = { [0]={39, 0} },
+    },
+    {
+        label = "Spec Ops (Black)",
+        desc = "Stealth tactical suit with skull mask & quad NVG helmet",
+        comps = { [1]=54, [3]=17, [4]=31, [5]=0, [6]=25, [7]=0, [8]=15, [9]=0, [10]=0, [11]=49 },
+        tex   = { [1]=0, [3]=0, [4]=0, [6]=0, [11]=0 },
+        props = { [0]={117, 0} },
+    },
+    {
+        label = "Police Officer",
+        desc = "LSPD uniform with peaked cap, duty belt & shades",
+        comps = { [1]=0, [3]=0, [4]=35, [5]=0, [6]=25, [7]=0, [8]=58, [9]=0, [10]=0, [11]=55 },
+        tex   = { [4]=0, [6]=0, [8]=0, [11]=0 },
+        props = { [0]={46, 0}, [1]={5, 0} },
+    },
+    {
+        label = "Paramedic / EMS",
+        desc = "Emergency medical technician uniform with latex gloves",
+        comps = { [1]=0, [3]=85, [4]=96, [5]=0, [6]=25, [7]=0, [8]=15, [9]=0, [10]=0, [11]=250 },
+        tex   = { [3]=0, [4]=0, [6]=0, [11]=0 },
+        props = { [0]={122, 0} },
+    },
+    {
+        label = "Firefighter",
+        desc = "Turnout coat, protective pants, boots & fire helmet",
+        comps = { [1]=0, [3]=17, [4]=120, [5]=0, [6]=24, [7]=0, [8]=15, [9]=0, [10]=0, [11]=314 },
+        tex   = { [4]=0, [6]=0, [11]=0 },
+        props = { [0]={45, 0} },
+    },
+    {
+        label = "Hazmat / Scientist",
+        desc = "Full yellow biohazard suit with gas mask & chemical gloves",
+        comps = { [1]=46, [3]=86, [4]=40, [5]=0, [6]=24, [7]=0, [8]=15, [9]=0, [10]=0, [11]=67 },
+        tex   = { [1]=0, [3]=0, [4]=0, [6]=0, [11]=0 },
+        props = {},
+    },
+    {
+        label = "Fighter Pilot",
+        desc = "Air force flight suit, combat boots & flight helmet",
+        comps = { [1]=0, [3]=17, [4]=92, [5]=0, [6]=24, [7]=0, [8]=15, [9]=0, [10]=0, [11]=228 },
+        tex   = { [4]=0, [6]=0, [11]=0 },
+        props = { [0]={19, 0} },
+    },
+    {
+        label = "Prison Inmate",
+        desc = "Orange correctional jumpsuit & standard sneakers",
+        comps = { [1]=0, [3]=5, [4]=5, [5]=0, [6]=1, [7]=0, [8]=15, [9]=0, [10]=0, [11]=5 },
+        tex   = { [4]=7, [6]=0, [11]=7 },
+        props = {},
+    },
+    {
+        label = "Juggernaut Armor",
+        desc = "Heavy ballistic juggernaut armor & reinforced helmet",
+        comps = { [1]=35, [3]=17, [4]=84, [5]=0, [6]=24, [7]=0, [8]=15, [9]=16, [10]=0, [11]=186 },
+        tex   = { [1]=0, [4]=0, [6]=0, [9]=0, [11]=0 },
+        props = { [0]={39, 2} },
+    },
+    {
+        label = "Scuba Diver",
+        desc = "Full wetsuit, diving goggles, rebreather & fins",
+        comps = { [1]=36, [3]=17, [4]=94, [5]=0, [6]=67, [7]=0, [8]=15, [9]=0, [10]=0, [11]=243 },
+        tex   = { [1]=0, [4]=0, [6]=0, [11]=0 },
+        props = { [1]={26, 0} },
+    },
+    {
+        label = "Street Gangster",
+        desc = "Bandana mask, oversized hoodie, jeans & backward cap",
+        comps = { [1]=51, [3]=14, [4]=42, [5]=0, [6]=1, [7]=0, [8]=15, [9]=0, [10]=0, [11]=78 },
+        tex   = { [1]=0, [4]=0, [6]=0, [11]=0 },
+        props = { [0]={27, 0} },
+    },
+    {
+        label = "Construction Worker",
+        desc = "High-visibility safety vest, work boots & hard hat",
+        comps = { [1]=0, [3]=0, [4]=39, [5]=0, [6]=24, [7]=0, [8]=15, [9]=0, [10]=0, [11]=59 },
+        tex   = { [4]=0, [6]=0, [11]=0 },
+        props = { [0]={145, 0} },
+    },
 }
 
 local Walkstyles = {
@@ -820,6 +922,47 @@ local function SetPedModelSafe(modelName)
     Notify("Ped changed: " .. modelName)
 end
 
+local function ApplyPresetCostume(preset)
+    if not preset then return end
+    CreateThread(function()
+        ClearLocalOnlyPed()
+        local ped = PlayerPedId()
+        local curModel = GetEntityModel(ped)
+        local maleHash = GetHashKey("mp_m_freemode_01")
+        local femaleHash = GetHashKey("mp_f_freemode_01")
+        if curModel ~= maleHash and curModel ~= femaleHash then
+            local h = RequestModelSync("mp_m_freemode_01")
+            if h then
+                SetPlayerModel(PlayerId(), h)
+                ped = PlayerPedId()
+                SetPedDefaultComponentVariation(ped)
+                pcall(SetPedHeadBlendData, ped, 0, 0, 0, 0, 0, 0, 0.5, 0.5, 0.0, false)
+                SetModelAsNoLongerNeeded(h)
+            end
+        end
+        ped = PlayerPedId()
+        ClearAllPedProps(ped)
+        local texMap = preset.tex or {}
+        if preset.comps then
+            for compId, drawable in pairs(preset.comps) do
+                SetPedComponentVariation(ped, compId, drawable, texMap[compId] or 0, 0)
+            end
+        end
+        if preset.props then
+            for propId, pData in pairs(preset.props) do
+                SetPedPropIndex(ped, propId, pData[1], pData[2] or 0, true)
+            end
+        end
+        State.maskIndex = (preset.comps and preset.comps[1]) or 0
+        State.torsoIndex = (preset.comps and preset.comps[3]) or 0
+        State.pantsIndex = (preset.comps and preset.comps[4]) or 0
+        State.shoesIndex = (preset.comps and preset.comps[6]) or 0
+        State.hatIndex = (preset.props and preset.props[0] and preset.props[0][1]) or -1
+        State.glassesIndex = (preset.props and preset.props[1] and preset.props[1][1]) or -1
+        Notify("Costume applied: " .. preset.label)
+    end)
+end
+
 local function StopSpectating()
     if State.spectatingPlayer ~= nil then
         NetworkSetInSpectatorMode(false, PlayerPedId())
@@ -941,7 +1084,10 @@ local Runtime = {
     fcMagnetPid = nil,
     fcMagnetName = "",
     fcMagnetControlled = {},
+    fcMagnetCooldowns = {},
+    fcMagnetScanMs = 0,
     fcMagnetBusy = false,
+    takedownAllBusy = false,
     fcStackPed = 0,
     fcStackVeh = 0,
     fcStackClaimMs = 0,
@@ -1186,6 +1332,7 @@ local function ClaimVehiclesBatch1ms(vehs, stealth, forceTp)
     local origVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
     local wasFrozen = State.freecam or State.noclip
     local claimed = {}
+    local warpedAny = false
 
     for _, v in ipairs(vehs) do
         if not Running then break end
@@ -1200,31 +1347,42 @@ local function ClaimVehiclesBatch1ms(vehs, stealth, forceTp)
             end
             NetworkRequestControlOfEntity(v)
             if forceTp or not NetworkHasControlOfEntity(v) then
+                warpedAny = true
+                if IsPedInAnyVehicle(me, false) then
+                    ClearPedTasksImmediately(me)
+                end
                 FreezeEntityPosition(me, false)
+                if GetVehicleDoorLockStatus(v) > 1 then
+                    pcall(SetVehicleDoorsLocked, v, 1)
+                end
                 SetPedIntoVehicle(me, v, -1)
                 NetworkRequestControlOfEntity(v)
-                Wait(1)
-                local dl = GetGameTimer() + 25
+                Wait(12)
+                local dl = GetGameTimer() + 30
                 while not NetworkHasControlOfEntity(v) and GetGameTimer() < dl do
                     NetworkRequestControlOfEntity(v)
-                    Wait(0)
+                    Wait(4)
                 end
             end
             if stealth then pcall(SetEntityAlpha, v, 0, false) end
             PrepVehiclePhysics(v)
-            claimed[#claimed + 1] = v
+            if NetworkHasControlOfEntity(v) then
+                claimed[#claimed + 1] = v
+            end
         end
     end
 
-    ClearPedTasksImmediately(me)
-    if origVeh ~= 0 and DoesEntityExist(origVeh) and IsVehicleSeatFree(origVeh, -1) and not State.freecam then
-        SetPedIntoVehicle(me, origVeh, -1)
-    else
-        SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z, false, false, false)
-        SetEntityVelocity(me, 0.0, 0.0, 0.0)
+    if warpedAny then
+        ClearPedTasksImmediately(me)
+        if origVeh ~= 0 and DoesEntityExist(origVeh) and IsVehicleSeatFree(origVeh, -1) and not State.freecam then
+            SetPedIntoVehicle(me, origVeh, -1)
+        else
+            SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z, false, false, false)
+            SetEntityVelocity(me, 0.0, 0.0, 0.0)
+        end
+        if wasFrozen then FreezeEntityPosition(me, true) end
+        SyncGrandPositionAc()
     end
-    if wasFrozen then FreezeEntityPosition(me, true) end
-    SyncGrandPositionAc()
     return claimed
 end
 
@@ -3277,7 +3435,7 @@ end
 local function BuildSearchCatalog()
     local catalog = {}
     local pages = {
-        "self_health", "self_movement", "self_wardrobe", "self_peds", "self_emotes", "self_walkstyles",
+        "self_health", "self_movement", "self_wardrobe", "self_costumes", "self_peds", "self_emotes", "self_walkstyles",
         "veh_yours", "veh_tuning", "weapon_general", "weapon_visuals", "weapon_play",
         "damager_main", "damager_visuals", "visuals_esp", "visuals_customize", "visuals_world",
         "protections", "grand_bypass", "grand_tools", "fivem", "settings_fps", "settings_binds", "settings_configs", "settings_teleports"
@@ -3392,6 +3550,7 @@ GetItemsForPage = function(page)
 
     elseif page == "self_wardrobe" then
         return {
+            { label = "Preset Costumes", type = "submenu", target = "self_costumes", subtitle = "PRESET COSTUMES", desc = "Change your outfit to various preset costumes" },
             { label = "Random Outfit", type = "action", desc = "Randomize all clothing & props", onSelect = function()
                 SetPedRandomComponentVariation(PlayerPedId(), true)
                 SetPedRandomProps(PlayerPedId())
@@ -3412,6 +3571,31 @@ GetItemsForPage = function(page)
                 if v < 0 then ClearPedProp(PlayerPedId(), 1) else SetPedPropIndex(PlayerPedId(), 1, math.floor(v), 0, true) end
             end },
         }
+
+    elseif page == "self_costumes" then
+        local items = {
+            { type = "divider", label = "Preset Costumes" },
+        }
+        for _, c in ipairs(PresetCostumes) do
+            table.insert(items, {
+                label = c.label,
+                type = "action",
+                desc = "Change your outfit to various preset costumes (" .. c.desc .. ")",
+                onSelect = function() ApplyPresetCostume(c) end,
+            })
+        end
+        table.insert(items, { type = "divider", label = "Restore" })
+        table.insert(items, {
+            label = "Reset Default Outfit",
+            type = "action",
+            desc = "Restore default ped variation and clear props",
+            onSelect = function()
+                SetPedDefaultComponentVariation(PlayerPedId())
+                ClearAllPedProps(PlayerPedId())
+                Notify("Default outfit restored.")
+            end,
+        })
+        return items
 
     elseif page == "self_peds" then
         local items = {
@@ -3531,6 +3715,61 @@ GetItemsForPage = function(page)
                         end
                     end
                     Notify("Taser Damager volley sent to all players.")
+                end)
+            end },
+            { label = "Takedown All (1-Hit)", type = "action", warn = true, desc = "TP behind every player and deliver a 1-hit back-of-head takedown", onSelect = function()
+                if Runtime.takedownAllBusy then
+                    Notify("Takedown All already in progress.")
+                    return
+                end
+                Runtime.takedownAllBusy = true
+                CreateThread(function()
+                    local me = PlayerPedId()
+                    local origPos = GetEntityCoords(me)
+                    local origHead = GetEntityHeading(me)
+                    local wasFrozen = State.freecam or State.noclip
+                    local animDict, animName = "melee@unarmed@streamed_stealth", "stealth_kill_a"
+                    local animOk = RequestAnimDictSync(animDict)
+                    if not animOk then
+                        animDict, animName = "melee@unarmed@streamed_core", "heavy_punch_a"
+                        animOk = RequestAnimDictSync(animDict)
+                    end
+                    local hits = 0
+                    for _, pid in ipairs(GetActivePlayersList()) do
+                        if not Running then break end
+                        if pid ~= PlayerId() then
+                            local tp = GetPlayerPed(pid)
+                            if DoesEntityExist(tp) and not IsEntityDead(tp) then
+                                local behind = GetOffsetFromEntityInWorldCoords(tp, 0.0, -0.82, 0.0)
+                                local tHead = GetEntityHeading(tp)
+                                SyncGrandPositionAc()
+                                FreezeEntityPosition(me, false)
+                                SetEntityCoordsNoOffset(me, behind.x, behind.y, behind.z, false, false, false)
+                                SetEntityHeading(me, tHead)
+                                if animOk then
+                                    TaskPlayAnim(me, animDict, animName, 8.0, -8.0, 320, 48, 0.0, false, false, false)
+                                end
+                                Wait(65)
+                                if DoesEntityExist(tp) and not IsEntityDead(tp) then
+                                    FireDamagerAtPed(tp, nil, me, 5000, false)
+                                    if NetworkHasControlOfEntity(tp) then
+                                        pcall(SetEntityHealth, tp, 0)
+                                    end
+                                    hits = hits + 1
+                                end
+                                Wait(125)
+                            end
+                        end
+                    end
+                    ClearPedTasksImmediately(me)
+                    SyncGrandPositionAc()
+                    SetEntityCoordsNoOffset(me, origPos.x, origPos.y, origPos.z, false, false, false)
+                    SetEntityHeading(me, origHead)
+                    SetEntityVelocity(me, 0.0, 0.0, 0.0)
+                    if wasFrozen then FreezeEntityPosition(me, true) end
+                    SyncGrandPositionAc()
+                    Runtime.takedownAllBusy = false
+                    Notify(string.format("Takedown All finished (%d players hit).", hits))
                 end)
             end },
             { label = "Explode All Players", type = "action", warn = true, desc = "Trigger explosion at every other player", onSelect = function()
@@ -5000,6 +5239,8 @@ local function StopFreecam(ped)
     Runtime.fcMagnetPid = nil
     Runtime.fcMagnetName = ""
     Runtime.fcMagnetControlled = {}
+    Runtime.fcMagnetCooldowns = {}
+    Runtime.fcMagnetScanMs = 0
     Runtime.fcStackPed = 0
     Runtime.fcStackVeh = 0
     Runtime.fcBlowLoop = false
@@ -5222,6 +5463,42 @@ local function ExecuteFreecamMode(modeIdx, camPos, camRot, fwd, ped)
         else
             Notify("Aim at a player or occupied vehicle first.")
         end
+    elseif modeIdx == 18 then -- TP All Cars Here
+        if Runtime.fcBusy then return end
+        Runtime.fcBusy = true
+        CreateThread(function()
+            local me = PlayerPedId()
+            local myVeh = IsPedInAnyVehicle(me, false) and GetVehiclePedIsIn(me, false) or 0
+            local dst = Runtime.fcAimGround or (camPos + fwd * 12.0)
+            local rng = State.freecamRange or 150.0
+            local list = FindNearbyVehiclesSorted(dst, rng, 16, myVeh)
+            if #list == 0 then
+                list = FindNearbyVehiclesSorted(camPos, rng, 16, myVeh)
+            end
+            if #list > 0 then
+                local claimed = ClaimVehiclesBatch1ms(list, State.freecamStealthVeh, true)
+                local cols = 4
+                local spacing = 4.5
+                local count = #claimed
+                for idx, v in ipairs(claimed) do
+                    if DoesEntityExist(v) then
+                        local row = math.floor((idx - 1) / cols)
+                        local col = (idx - 1) % cols
+                        local ox = (col - (cols - 1) * 0.5) * spacing
+                        local oy = (row - math.floor((count - 1) / cols) * 0.5) * spacing
+                        SetEntityCoordsNoOffset(v, dst.x + ox, dst.y + oy, dst.z + 0.85, false, false, false)
+                        SetEntityHeading(v, camRot.z)
+                        SetEntityVelocity(v, 0.0, 0.0, 0.0)
+                        pcall(SetVehicleOnGroundProperly, v)
+                        if State.freecamStealthVeh then pcall(ResetEntityAlpha, v) end
+                    end
+                end
+                Notify(string.format("Teleported %d cars here.", count))
+            else
+                Notify("No free vehicles in range.")
+            end
+            Runtime.fcBusy = false
+        end)
     end
 end
 
@@ -5403,7 +5680,7 @@ local function TickFreecam(ped, pid)
         end
     end
 
-    -- Continuous Car Magnet / Player Magnet
+    -- Continuous Car Magnet / Player Magnet (throttled scan + backoff + spaced orbit to avoid physics/network crash)
     local magPt = nil
     if Runtime.fcMagnetPid then
         if NetworkIsPlayerActive(Runtime.fcMagnetPid) then
@@ -5418,40 +5695,65 @@ local function TickFreecam(ped, pid)
     end
 
     if magPt then
-        if not Runtime.fcBusy and not Runtime.fcMagnetBusy then
+        local nowT = GetGameTimer()
+        if not Runtime.fcBusy and not Runtime.fcMagnetBusy and (nowT - (Runtime.fcMagnetScanMs or 0)) >= 500 then
+            Runtime.fcMagnetScanMs = nowT
+            local myVeh = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or 0
             local need = {}
-            local nowT = GetGameTimer()
-            for _, v in ipairs(FindNearbyVehiclesSorted(magPt, State.freecamRange or 150.0, 16, 0)) do
-                local lastT = Runtime.fcMagnetControlled[v]
-                if not lastT or (nowT - lastT) >= 45000 or not NetworkHasControlOfEntity(v) then
+            for _, v in ipairs(FindNearbyVehiclesSorted(magPt, State.freecamRange or 150.0, 8, myVeh)) do
+                local cd = Runtime.fcMagnetCooldowns[v]
+                local entry = Runtime.fcMagnetControlled[v]
+                local needClaim = (not entry) or (not NetworkHasControlOfEntity(v))
+                if needClaim and (not cd or nowT >= cd) then
                     need[#need + 1] = v
+                    Runtime.fcMagnetCooldowns[v] = nowT + 8000
                 end
+                if #need >= 6 then break end
             end
             if #need > 0 then
                 Runtime.fcMagnetBusy = true
                 CreateThread(function()
                     local claimed = ClaimVehiclesBatch1ms(need, false, true)
                     local ct = GetGameTimer()
-                    for _, v in ipairs(claimed) do Runtime.fcMagnetControlled[v] = ct end
+                    local slot = 0
+                    for _, v in ipairs(claimed) do
+                        slot = slot + 1
+                        Runtime.fcMagnetControlled[v] = { lastPrepMs = ct, angle = (v % 12) * 0.523598 }
+                        Runtime.fcMagnetCooldowns[v] = ct + 45000
+                    end
                     Runtime.fcMagnetBusy = false
                 end)
             end
         end
         local isPlayerMag = (Runtime.fcMagnetPid ~= nil)
-        local mult = isPlayerMag and 4.8 or 3.2
-        local cap = isPlayerMag and 72.0 or 55.0
-        for v, _ in pairs(Runtime.fcMagnetControlled) do
+        local mult = isPlayerMag and 2.6 or 2.2
+        local cap = isPlayerMag and 36.0 or 32.0
+        local orbitR = isPlayerMag and 1.85 or 2.75
+        for v, info in pairs(Runtime.fcMagnetControlled) do
             if DoesEntityExist(v) and IsVehicleSeatFree(v, -1) then
-                PrepVehiclePhysics(v)
-                local dr = magPt - GetEntityCoords(v)
-                local lift = isPlayerMag and ((#dr > 2.2) and 1.8 or 0.4) or 0.0
-                SetEntityVelocity(v, Clamp(dr.x * mult, -cap, cap), Clamp(dr.y * mult, -cap, cap), Clamp(dr.z * mult + lift, -cap, cap))
+                if (nowT - (info.lastPrepMs or 0)) >= 450 then
+                    info.lastPrepMs = nowT
+                    if not NetworkHasControlOfEntity(v) then
+                        NetworkRequestControlOfEntity(v)
+                    else
+                        PrepVehiclePhysics(v)
+                    end
+                end
+                if NetworkHasControlOfEntity(v) then
+                    local ang = (info.angle or 0.0) + (nowT * 0.0012)
+                    local tgt = magPt + vector3(math.cos(ang) * orbitR, math.sin(ang) * orbitR, 0.0)
+                    local dr = tgt - GetEntityCoords(v)
+                    local lift = isPlayerMag and ((#dr > 2.2) and 1.4 or 0.3) or 0.0
+                    SetEntityVelocity(v, Clamp(dr.x * mult, -cap, cap), Clamp(dr.y * mult, -cap, cap), Clamp(dr.z * mult + lift, -cap, cap))
+                end
             else
                 Runtime.fcMagnetControlled[v] = nil
             end
         end
-    elseif next(Runtime.fcMagnetControlled) ~= nil then
+    elseif next(Runtime.fcMagnetControlled) ~= nil or next(Runtime.fcMagnetCooldowns) ~= nil then
         Runtime.fcMagnetControlled = {}
+        Runtime.fcMagnetCooldowns = {}
+        Runtime.fcMagnetScanMs = 0
     end
 end
 
